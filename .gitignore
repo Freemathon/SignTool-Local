@@ -1,6 +1,8 @@
 # Binaries and executables
 SignTools
 SignTools.app
+/LocalSignTools
+*.ipa
 *.exe
 *.exe~
 *.dll
@@ -18,6 +20,7 @@ vendor/
 
 # Go workspace file
 go.work
+go.work.sum
 
 # IDE and editor files
 .idea/
@@ -28,9 +31,37 @@ go.work
 
 # Configuration files (may contain sensitive data)
 signer-cfg.yml
+signer-cfg.yaml
+signer-cfg.*.yml
+signer-cfg.*.yaml
+!signer-cfg.example.yml
+!signer-cfg.example.yaml
+watch_config.json
+watch_config.*.json
+!watch_config.example.json
+
+# Signing credentials and profiles, including copies outside data/
+*.p12
+*.pfx
+*.p8
+*.key
+*.pem
+*.cer
+*.csr
+*.certSigningRequest
+*.mobileprovision
+*.provisionprofile
+*.keychain
+*.keychain-db
+account_name.txt
+account_pass.txt
+cert_pass.txt
+
+# Public test fixture used by main_test.go and tests/test_signing.py
+!/cert-test.p12
 
 # Data directories (contain uploaded apps, profiles, and temporary files)
-data/
+**/data/*
 !data/.gitkeep
 
 # Custom scripts (may contain sensitive information)
@@ -63,30 +94,33 @@ build/
 
 # Environment files
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.sample
 
 # Python cache (for builder scripts)
 __pycache__/
 *.py[cod]
 *$py.class
-*.so
 .Python
+.venv/
+.pytest_cache/
 
 # Node.js (for builder scripts)
 node_modules/
+*.tsbuildinfo
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
 # Backup files
 *.orig
-*~
 
 # iOS App build artifacts
 ios-app/*.xcodeproj/xcuserdata/
 ios-app/*.xcworkspace/xcuserdata/
 ios-app/DerivedData/
 ios-app/*.app
-ios-app/*.ipa
-ios-app/.DS_Store
+
+# Generated web UI (src/assets/vendor/ is covered by vendor/ above)
+/src/assets/js/

@@ -1,16 +1,18 @@
 package storage
 
 import (
-	"LocalSignTools/src/config"
 	"bytes"
 	"compress/zlib"
 	"encoding/base64"
-	"github.com/google/uuid"
-	"github.com/pkg/errors"
-	"github.com/rs/zerolog/log"
 	"io"
 	"os"
 	"reflect"
+
+	"github.com/google/uuid"
+	"github.com/pkg/errors"
+	"github.com/rs/zerolog/log"
+
+	"LocalSignTools/src/config"
 )
 
 type MissingData struct {
@@ -166,37 +168,19 @@ func (p *envProfile) GetId() string {
 	return p.id
 }
 
-func (p *envProfile) GetFiles() ([]fileGetter, error) {
-	isAccount, err := p.IsAccount()
-	if err != nil {
-		return nil, errors.WithMessage(err, "is account")
+func (p *envProfile) GetFiles() ([]jobFile, error) {
+	files := []jobFile{
+		binaryInput(string(ProfileCert), p.fixedCert),
+		stringInput(string(ProfileCertPass), p.certPass),
+		stringInput("team_id.txt", p.teamId),
 	}
-	fromString := func(str string) func() (string, error) {
-		return func() (string, error) {
-			return str, nil
-		}
+	if p.accountName != "" {
+		return append(files,
+			stringInput(string(ProfileAccountName), p.accountName),
+			stringInput(string(ProfileAccountPass), p.accountPass),
+		), nil
 	}
-	fromBytes := func(str []byte) func() ([]byte, error) {
-		return func() ([]byte, error) {
-			return str, nil
-		}
-	}
-	var files = []fileGetter{
-		{name: "cert.p12", f3: fromBytes(p.fixedCert)},
-		{name: "cert_pass.txt", f2: fromString(p.certPass)},
-		{name: "team_id.txt", f2: fromString(p.teamId)},
-	}
-	if isAccount {
-		files = append(files, []fileGetter{
-			{name: "account_name.txt", f2: fromString(p.accountName)},
-			{name: "account_pass.txt", f2: fromString(p.accountPass)},
-		}...)
-	} else {
-		files = append(files, []fileGetter{
-			{name: "prov.mobileprovision", f2: fromString(string(p.prov))},
-		}...)
-	}
-	return files, nil
+	return append(files, binaryInput(string(ProfileProv), p.prov)), nil
 }
 
 func (p *envProfile) IsAccount() (bool, error) {

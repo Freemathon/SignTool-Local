@@ -1,12 +1,13 @@
 package storage
 
 import (
-	"github.com/elliotchance/orderedmap"
-	"github.com/google/uuid"
-	"github.com/pkg/errors"
 	"io"
 	"sync"
 	"time"
+
+	"github.com/elliotchance/orderedmap"
+	"github.com/google/uuid"
+	"github.com/pkg/errors"
 )
 
 func newJobResolver() *JobResolver {
@@ -24,40 +25,54 @@ type JobResolver struct {
 	appIdToReturnJobMap map[string]*ReturnJob
 }
 
-// User bundle ID is unused if the profile is not an account.
+// MakeSignJob keeps at most one pending request per app.
 func (r *JobResolver) MakeSignJob(appId string, profileId string) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.appIdToSignJobMap.Set(appId, &signJob{
 		ts:        time.Now(),
 		appId:     appId,
 		profileId: profileId,
 	})
+	r.mu.Unlock()
+	Changes.notify()
 }
 
 var ErrNotFound = errors.New("not found")
 
-func (r *JobResolver) TakeLastJob(writer io.Writer) error {
+// ClaimLastJob publishes the job for 2FA. The caller owns cleanup until
+// it hands the job off to an external builder.
+func (r *JobResolver) ClaimLastJob() (*ReturnJob, error) {
 	r.mu.Lock()
 	if r.appIdToSignJobMap.Len() < 1 {
 		r.mu.Unlock()
-		return errors.WithMessage(ErrNotFound, "sign job")
+		return nil, errors.WithMessage(ErrNotFound, "sign job")
 	}
 
 	elem := r.appIdToSignJobMap.Back()
 	r.appIdToSignJobMap.Delete(elem.Key)
 	job := elem.Value.(*signJob)
-	returnJobId := uuid.NewString()
-	returnJob := ReturnJob{Id: returnJobId, Ts: time.Now(), AppId: job.appId}
-	r.idToReturnJobMap[returnJobId] = &returnJob
-	r.appIdToReturnJobMap[job.appId] = &returnJob
+	returnJob := &ReturnJob{
+		Id:        uuid.NewString(),
+		Ts:        time.Now(),
+		AppId:     job.appId,
+		profileId: job.profileId,
+		codes:     make(chan string, 1),
+	}
+	r.idToReturnJobMap[returnJob.Id] = returnJob
+	r.appIdToReturnJobMap[job.appId] = returnJob
 	r.mu.Unlock()
+	Changes.notify()
 
-	if err := job.writeArchive(returnJobId, writer); err != nil {
-		r.mu.Lock()
-		delete(r.idToReturnJobMap, returnJobId)
-		delete(r.appIdToReturnJobMap, job.appId)
-		r.mu.Unlock()
+	return returnJob, nil
+}
+
+func (r *JobResolver) TakeLastJob(writer io.Writer) error {
+	job, err := r.ClaimLastJob()
+	if err != nil {
+		return err
+	}
+	if err := job.writeArchive(writer); err != nil {
+		r.DeleteById(job.Id)
 		return errors.WithMessage(err, "write archive")
 	}
 	return nil
@@ -65,7 +80,13 @@ func (r *JobResolver) TakeLastJob(writer io.Writer) error {
 
 func (r *JobResolver) Cleanup(timeout time.Duration) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	removed := false
+	defer func() {
+		r.mu.Unlock()
+		if removed {
+			Changes.notify()
+		}
+	}()
 	now := time.Now()
 	var deleteList []any
 	for el := r.appIdToSignJobMap.Front(); el != nil; el = el.Next() {
@@ -76,6 +97,7 @@ func (r *JobResolver) Cleanup(timeout time.Duration) {
 	}
 	for _, key := range deleteList {
 		r.appIdToSignJobMap.Delete(key)
+		removed = true
 	}
 	var deleteList2 []string
 	for id, job := range r.idToReturnJobMap {
@@ -84,7 +106,9 @@ func (r *JobResolver) Cleanup(timeout time.Duration) {
 		}
 	}
 	for _, id := range deleteList2 {
-		r.deleteById(id)
+		if r.deleteById(id) {
+			removed = true
+		}
 	}
 }
 
@@ -112,8 +136,12 @@ func (r *JobResolver) GetByAppId(id string) (*ReturnJob, bool) {
 
 func (r *JobResolver) DeleteById(id string) bool {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.deleteById(id)
+	ok := r.deleteById(id)
+	r.mu.Unlock()
+	if ok {
+		Changes.notify()
+	}
+	return ok
 }
 
 func (r *JobResolver) deleteById(id string) bool {
@@ -121,7 +149,9 @@ func (r *JobResolver) deleteById(id string) bool {
 	if !ok {
 		return false
 	}
-	delete(r.appIdToReturnJobMap, job.AppId)
+	if r.appIdToReturnJobMap[job.AppId] == job {
+		delete(r.appIdToReturnJobMap, job.AppId)
+	}
 	delete(r.idToReturnJobMap, id)
 	return true
 }

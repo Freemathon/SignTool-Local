@@ -1,10 +1,12 @@
 # LocalSignTools
 
-A simplified local-only version of SignTools for signing iOS applications. This version uses only the integrated builder, allowing all signing operations to run entirely on a single machine without requiring external builder servers.
+LocalSignTools signs IPA files on your Mac using the web interface, headless CLI or a watched folder. All three use the same integrated builder. Developer account profiles use fastlane to contact Apple. A custom profile lets you supply an existing provisioning profile and skip Apple account login.
 
-## Overview
+## Upstream versions
 
-LocalSignTools is a streamlined local execution version of SignTools that includes only the integrated builder functionality. External builders and CI/CD services are not required, as all processing runs locally.
+- [SignTools v3.1.0](https://github.com/SignTools/SignTools/tree/620226ef9b72bc054772f1184b8cf4b3c6883c72) supplies the web UI, storage, icon extraction and Go dependency versions.
+- [SignTools-CI e22cd19](https://github.com/SignTools/SignTools-CI/tree/e22cd19667d2d800821d006c25ab8b77168cb9e1) supplies the signing script and universal insert_dylib. Local changes keep job files and results on disk and retain the fastlane retry logic.
+- The integrated builder reports current queue counts at the app status URL. Signing logs stay in the terminal. No external builder service is required.
 
 ## Features
 
@@ -24,10 +26,10 @@ LocalSignTools is a streamlined local execution version of SignTools that includ
 ## Requirements
 
 - macOS (required for iOS app signing)
-- Go 1.24.0 or higher (for building)
-- fastlane (required for signing operations)
-- Python 3 (required for signing scripts)
-- Node.js (required for signing scripts)
+- Go 1.26.0 or higher (for building)
+- fastlane (required for developer account profiles)
+- Python 3.9 or later (signing scripts)
+- Node.js and npm (the web build uses npm to run Bun 1.4.5 if needed)
 
 ### Installing Dependencies
 
@@ -37,14 +39,15 @@ brew install fastlane
 # or
 gem install fastlane
 
-# Python 3 and Node.js are typically included with macOS
+# Install missing build and runtime tools as needed
+brew install go python node
 ```
 
 ## Setup
 
 ### Quick Start (Recommended)
 
-The easiest way to get started is to use the automated setup script:
+Run the setup script from the project root:
 
 ```bash
 cd LocalSignTools
@@ -57,9 +60,9 @@ The `setup.sh` script will:
 1. Check for required dependencies (Go, fastlane, Python3, Node.js, npm)
 2. Install npm dependencies automatically (`builder/node-utils/`)
 3. Download Go dependencies
-4. Build the `SignTools` executable
+4. Build the embedded web UI and the `SignTools` executable
 
-**Note:** The setup script will prompt you if any required dependencies are missing. Make sure to install them before continuing.
+After building, [configure the project](#3-prepare-configuration-file) and [add a signing profile](#4-set-up-signing-profiles) before signing your first IPA.
 
 ### Manual Setup
 
@@ -93,7 +96,7 @@ go mod download
 This will create `SignTools.app` which can be double-clicked to launch.
 
 **Note:** You only need to run `build_app.sh` when:
-- You modify the source code (`main.go` or files in `src/`)
+- You modify the source code (Go files in the project root or files in `src/`)
 - You update dependencies (`go.mod`)
 - You change the `.app` bundle structure or wrapper script
 
@@ -102,7 +105,7 @@ You do **NOT** need to rebuild when:
 - Changing the `signer-cfg.yml` configuration file
 - Modifying files in the `builder/` directory
 
-The `data/` folder contents are loaded at runtime, so changes take effect immediately when you restart the application.
+Keep `SignTools.app` in the project root alongside `builder/`, `data/` and `signer-cfg.yml`. The launcher uses that directory at runtime. Restart the server after changing profiles or configuration.
 
 #### Option C: Build Executable Only (Manual)
 
@@ -112,15 +115,16 @@ cd LocalSignTools
 # Download dependencies
 go mod download
 
-# Build
-go build -o SignTools
+# Build the embedded web UI, then compile the entire Go package
+./scripts/build-web.sh
+go build -o SignTools .
 ```
 
 ### 2. Dependency Checks
 
 The application automatically checks for required dependencies on startup:
-- **fastlane**: Required for signing operations
-- **Python 3**: Required for signing scripts (usually included with macOS)
+- **fastlane**: Used for developer account authentication and provisioning
+- **Python 3**: Required for signing scripts
 - **Node.js / npm**: Required for signing scripts
 - **npm dependencies**: Automatically installed if missing (`builder/node-utils/node_modules`)
 
@@ -130,7 +134,7 @@ If dependencies are missing, the application will display warnings with instruct
 
 ### 3. Prepare Configuration File
 
-The `signer-cfg.yml` file will be automatically generated on first run. Edit it as needed:
+Run `./SignTools -host 127.0.0.1` from the project root to generate `signer-cfg.yml` on first launch. Stop the server with Ctrl+C before editing the file. Keep the generated `builder_key` when changing these settings.
 
 ```yaml
 builder:
@@ -147,50 +151,47 @@ sign_timeout_mins: 60
 
 ### 4. Set Up Signing Profiles
 
-Create signing profiles in the `data/profiles/` directory.
+Create one complete directory per profile under `data/profiles/` (or `<save_dir>/profiles/`). Pass the directory name to `-profile`. The web interface displays the label in `name.txt`.
+
+Both the server and CLI validate all profile directories at startup. An empty or incomplete directory can prevent startup even when another profile is selected. Prepare new profiles outside this directory and move them in when complete.
 
 #### Developer Account Profile
 
 Place the following files in `data/profiles/developer_account/`:
 
-- `cert.p12`: Certificate file
+- `cert.p12`: Signing certificate and matching private key
 - `cert_pass.txt`: Certificate password
 - `account_name.txt`: Apple Developer Account email address
 - `account_pass.txt`: Apple Developer Account password
-- `name.txt`: Developer name (e.g., "Tatsuya Kawabata")
+- `name.txt`: Display name (e.g., "Development")
 
 #### Custom Provisioning Profile
 
 Place the following files in `data/profiles/custom_profile/`:
 
-- `cert.p12`: Certificate file
+- `cert.p12`: Signing certificate and matching private key
 - `cert_pass.txt`: Certificate password
 - `prov.mobileprovision`: Provisioning profile (required for custom profiles)
 - `name.txt`: Profile name
 
-**Note:** When using a custom provisioning profile, the system will:
-- Skip App ID registration (uses the provisioning profile's App ID)
-- Use the provisioning profile directly without generating a new one
-- Support both server mode and CLI mode
+The signer embeds the supplied profile directly and keeps the original bundle ID by default. Choose a profile that covers the signing certificate and the target bundle ID. Use `-args "-n"` to select the profile’s application ID. For a wildcard ID of `*`, the signer keeps the original bundle ID.
 
-**Important:** Do **NOT** include `account_name.txt` or `account_pass.txt` in a custom provisioning profile directory. If these files are present, the profile will be treated as a developer account profile instead.
+Keep both account files out of this directory. The presence of `account_name.txt` selects developer account mode and makes `account_pass.txt` mandatory.
 
 ### 5. Set Permissions for Sensitive Files
 
 Restrict permissions on files containing sensitive information:
 
 ```bash
-chmod 600 data/profiles/*/cert.p12
-chmod 600 data/profiles/*/cert_pass.txt
-chmod 600 data/profiles/*/account_name.txt
-chmod 600 data/profiles/*/account_pass.txt
+find data/profiles -type f -exec chmod 600 {} +
+chmod 600 signer-cfg.yml
 ```
 
 ## Usage
 
 ### Method 1: Headless CLI Mode (Command Line)
 
-Run signing operations directly from the command line without starting a web server:
+Run the following commands from the project root. Create the output directory first and choose a separate output path. An existing output file will be overwritten.
 
 ```bash
 ./SignTools -headless \
@@ -207,13 +208,7 @@ Run signing operations directly from the command line without starting a web ser
 - `-profile <name>`: Profile name from `data/profiles/` (required)
 - `-output <path>`: Output path for signed IPA (required)
 - `-args "<args>"`: Optional signing arguments (e.g., `-a -d -m`)
-  - `-a`: All devices
-  - `-d`: Debug
-  - `-m`: macOS
-  - `-s`: File sharing
-  - `-e`: Encode bundle ID
-  - `-p`: Patch bundle ID
-  - `-o`: Force original bundle ID
+  See [Signing arguments](#signing-arguments) for the complete list.
 - `-bundle-id <id>`: Optional custom bundle ID
 - `-builder <id>`: Optional builder ID (defaults to "Integrated")
 
@@ -232,7 +227,33 @@ Run signing operations directly from the command line without starting a web ser
 ./SignTools -headless -ipa MyApp.ipa -profile custom_profile -output MyApp-signed.ipa
 ```
 
-**Note:** In CLI mode, if 2FA is required, fastlane will prompt you directly on the command line. Make sure your terminal is interactive to enter the 2FA code.
+For account profiles, keep the terminal available in case Apple requires verification.
+
+#### Signing Arguments
+
+The `-args` flag accepts the following signing arguments:
+
+- `-a`: Adjust device family support in Info.plist. This does not register devices or change the provisioning profile.
+- `-d`: Enable debugging with a development certificate
+- `-m`: Adjust full-screen and orientation settings for Mac compatibility
+- `-s`: Enable file sharing
+- `-e`: Encode bundle ID
+- `-p`: Patch bundle ID
+- `-o`: Force original bundle ID
+- `-n`: Use the supplied provisioning profile’s application ID, overriding `-bundle-id`
+
+Multiple arguments can be combined: `-args "-a -d -m"`
+
+#### 2FA in CLI Mode
+
+CLI and Watch Folder use standard input. If Apple sends a code, enter the six digits and press Return within the 60-second authentication window. Terminal input is hidden. No web server is required. A cached session can finish without a code.
+
+For unattended signing, use a valid session or a custom provisioning profile. When a new code is required and standard input is closed, authentication can fail. The watcher reports the failure and follows the configured failed-folder behavior.
+
+#### Exit Codes
+
+- `0`: Signing completed successfully
+- Non-zero: Signing failed (check error messages)
 
 ### Method 2: Using .app Bundle (Recommended for Double-Click Launch)
 
@@ -276,12 +297,14 @@ SignTools.app/Contents/MacOS/SignTools.bin \
 Start the web server and use the browser interface:
 
 ```bash
-./SignTools
-# or with custom port
-./SignTools -port 8080
+./SignTools -host 127.0.0.1
+# Or choose another port
+./SignTools -host 127.0.0.1 -port 8081
 ```
 
-### Access Web Interface
+The default listen host is empty (all interfaces). Use `-host 127.0.0.1` for access from this Mac only. The `server_url` setting controls generated links.
+
+#### Access Web Interface
 
 Open the following URL in your browser:
 
@@ -291,48 +314,18 @@ http://localhost:8080
 
 If port 8080 is in use, a random port will be automatically assigned. Check the startup logs to see the actual port number.
 
-## CLI Mode Details
-
-### Signing Arguments
-
-The `-args` flag accepts the following signing arguments:
-
-- `-a`: Enable for all devices (Ad Hoc distribution)
-- `-d`: Enable debug mode
-- `-m`: Enable macOS support
-- `-s`: Enable file sharing
-- `-e`: Encode bundle ID
-- `-p`: Patch bundle ID
-- `-o`: Force original bundle ID
-
-Multiple arguments can be combined: `-args "-a -d -m"`
-
-### 2FA in CLI Mode
-
-When 2FA is required in CLI mode:
-1. Fastlane will prompt you directly on the command line for the 2FA code
-2. Enter the code when prompted
-3. The signing process will continue automatically
-
-**Important:** Make sure your terminal is interactive (not running as a background job) to enter 2FA codes.
-
-**Note:** 2FA-related log messages are now displayed only once per signing operation to reduce log noise. The actual 2FA prompt from fastlane will still appear as needed.
-
-### Exit Codes
-
-- `0`: Signing completed successfully
-- Non-zero: Signing failed (check error messages)
-
 ### Method 4: Watch Folder Mode (Automated Signing)
 
 Automatically sign IPA files when they are added to a watch folder using the `watch_folder.py` script:
 
 ```bash
-# Basic usage
+# Move completed inputs out of the watch folder
 python3 watch_folder.py \
   -w ~/Desktop/WatchFolder \
   -o ~/Desktop/Signed \
-  -p developer_account
+  -p developer_account \
+  --processed-folder ~/Desktop/Processed \
+  --failed-folder ~/Desktop/Failed
 
 # With signing arguments
 python3 watch_folder.py \
@@ -351,10 +344,10 @@ python3 watch_folder.py \
 - `-p, --profile`: Profile name from `data/profiles/` (required)
 - `-a, --args`: Signing arguments (e.g., `-a -d -m`)
 - `-b, --bundle-id`: Custom bundle ID (optional)
-- `--processed-folder`: Folder to move processed IPA files (optional, files are deleted if not specified)
+- `--processed-folder`: Folder to move processed IPA files (optional, originals remain in place if omitted)
 - `--failed-folder`: Folder to move failed IPA files (optional)
 - `-l, --log-file`: Log file path (optional)
-- `-i, --poll-interval`: Polling interval in seconds (default: 2.0)
+- `-i, --poll-interval`: Polling interval in seconds (default: 2.0). Set this on the command line because the current parser default takes precedence over the JSON value.
 - `-c, --config`: Configuration file (JSON format)
 - `--sign-tools-path`: Path to SignTools executable (optional, auto-detected if not specified)
 
@@ -396,27 +389,22 @@ Then run:
 python3 watch_folder.py -c watch_config.json
 ```
 
-**How It Works:**
-1. The script continuously monitors the watch folder for new `.ipa` files
-2. When a new IPA file is detected and stable (no longer being written), it automatically signs it
-3. The signed IPA is saved to the output folder with `_signed` suffix
-4. Processed files are moved to the processed folder (or deleted if not specified)
-5. Failed files are moved to the failed folder (if specified)
-6. All operations are logged to console and optionally to a log file
+**Watch folder behavior**
 
-**Note:** The script uses polling (checks every 2 seconds by default) to detect new files. Make sure the IPA file transfer is complete before processing begins. The script waits for files to stabilize (stop changing size) before processing.
+The watcher checks the file size twice, 0.5 seconds apart. For large transfers, move the finished IPA into the watch folder after copying completes. The watcher saves `MyApp.ipa` as `MyApp_signed.ipa` in the output folder.
+
+Use separate directories for input, output, processed files and failures. When a destination is omitted, the original stays in the watch folder and can be picked up again on the next scan. This can repeat signing or trigger another login attempt.
 
 **To stop the watch folder script, press Ctrl+C.**
 
 ## Two-Factor Authentication (2FA)
 
-When 2FA is enabled on your Apple Developer Account, you will be prompted to enter a 2FA code during signing.
+Apple may request a six-digit code during developer account login. The 60-second window starts when fastlane begins authentication. A cached session may complete without a code.
 
-### Entering 2FA Code
+- **Web** — Wait for **Processing**, then open the key button on the app card. Submit the code once. After a restart or retry, reopen the form from the current card. A stale form or a second submission returns HTTP 409.
+- **CLI and watch folder** — Enter the code in the terminal and press Return. Terminal echo is disabled during authentication. See [2FA in CLI mode](#2fa-in-cli-mode) for unattended runs.
 
-1. When you start a signing job, a 2FA input screen will appear in the web interface
-2. Enter the 2FA code sent by Apple
-3. The signing process will continue
+If Apple rejects the code, start another signing attempt. A successful form submission means the current job accepted the code. Check the signing result separately.
 
 ### Troubleshooting 2FA
 
@@ -430,16 +418,10 @@ If you're not receiving 2FA codes, use the included debugging scripts:
 ./debug_2fa.sh
 ```
 
-**`check_2fa.sh`** checks:
-- Builder server status
-- SignTools service status
-- Builder logs for 2FA-related messages
-- Signing profile configuration
+Both scripts target `data/profiles/developer_account/`. They do not follow the profile selected in the web interface or CLI.
 
-**`debug_2fa.sh`** performs:
-- Profile file validation
-- fastlane installation check
-- Direct fastlane authentication test (will prompt for 2FA code)
+- `check_2fa.sh` prints the account email and checks fixed ports. Its port 8090 and builder log checks refer to the former standalone builder. For the integrated builder, use the server startup URL and terminal output.
+- `debug_2fa.sh` attempts a **real fastlane login**. Apple may ask for a code. This checks authentication only.
 
 Things to check:
 - Is the email address in `account_name.txt` correct?
@@ -451,9 +433,7 @@ Things to check:
 
 ### Automatic Cleanup
 
-- **Upload Files**: Files older than 60 minutes are automatically deleted
-- **Jobs**: Automatically deleted after timeout
-- Cleanup runs on startup and periodically (every 5 minutes)
+The web server checks for expired uploads and jobs at startup and every `cleanup_interval_mins` (default 5 minutes). The age threshold is `sign_timeout_mins` (default 60 minutes). Saved apps and profiles are outside this cleanup.
 
 ### Manual Cleanup
 
@@ -501,6 +481,13 @@ If the default port (8080) is in use, a random port will be automatically assign
 LocalSignTools/
 ├── SignTools                 # Main executable (built)
 ├── SignTools.app            # macOS .app bundle (built)
+├── main.go                  # Startup, flags and dependency checks
+├── server.go                # Routes, authentication and upload endpoints
+├── apps.go                  # App downloads, install pages and manifests
+├── signing.go               # HTTP signing requests and 2FA
+├── index.go                 # Dashboard and live updates
+├── tweaks.go                # Tweak library
+├── tests/                   # Offline Python tests
 ├── setup.sh                 # Automated setup script (checks dependencies, installs npm packages, builds)
 ├── build_app.sh             # Script to build .app bundle
 ├── watch_folder.py          # Watch folder script for automated signing
@@ -522,9 +509,10 @@ LocalSignTools/
     ├── builders/           # Builder implementations
     ├── config/             # Configuration management
     ├── server/             # Server utilities
-    ├── signing/            # Signing logic (CLI mode)
-    ├── storage/            # Storage management
+    ├── signing/            # Shared web and CLI signing workflow
+    ├── storage/            # Storage, job queue and signing inputs
     ├── tunnel/             # Tunnel providers (ngrok, cloudflare)
+    ├── web/                # TypeScript sources
     └── util/               # Utility functions
 ```
 
@@ -533,22 +521,24 @@ LocalSignTools/
 ### Main Settings
 
 - `cleanup_interval_mins`: Cleanup execution interval (minutes)
-- `sign_timeout_mins`: Signing timeout (minutes)
+- `sign_timeout_mins`: Age threshold for upload and job cleanup (minutes)
 - `server_url`: Server URL
 - `save_dir`: Data storage directory
 
 ### Builder Settings
 
-- `integrated.enable`: Enable/disable integrated builder (always true)
+These keys are nested under `builder` in `signer-cfg.yml`.
+
+- `integrated.enable`: Keep enabled. Startup requires at least one builder.
 - `integrated.sign_files_dir`: Directory containing signing scripts
 - `integrated.entrypoint`: Entry point script
-- `integrated.job_timeout_mins`: Job timeout (minutes)
+- `integrated.job_timeout_mins`: Time limit for an integrated signing job (default 15 minutes), separate from the 60-second authentication window
 
 ## Security
 
-- Set permissions to `600` for sensitive files (certificates, passwords)
+- Keep `signer-cfg.yml` private. It contains the generated builder key. Restrict it and profile files to mode `600`.
 - Designed for local environment use
-- Enable Basic authentication if needed
+- Basic authentication protects the dashboard and management actions. Some install and download URLs remain accessible without a login.
 
 ```yaml
 basic_auth:
@@ -593,27 +583,20 @@ This project is based on [SignTools](https://github.com/SignTools/SignTools), an
 
 We would like to express our gratitude to the original SignTools project and its contributors for creating an excellent foundation for iOS app signing workflows.
 
-## Recent Improvements
+## Regression checks
 
-### Setup and Environment Improvements
+Run from the project root on macOS. The first build may download dependencies. Build the embedded UI before running Go tests or compiling the package with `go build .`.
 
-- **Automated Setup Script**: Added `setup.sh` script that automatically checks dependencies, installs npm packages, and builds the project
-- **Startup Dependency Checks**: Application now checks for required dependencies on startup and provides helpful warnings if missing
-- **Automatic npm Install**: npm dependencies are automatically installed during signing operations if not already present
-- **Improved Error Messages**: Better guidance when dependencies are missing, with instructions on how to install them
+```bash
+./scripts/build-web.sh
+go vet ./...
+go test -race -count=1 ./...
+python3 -m unittest discover -s tests -v
+```
 
-### CLI Mode Enhancements
+The Go tests cover web routes, live updates, signing inputs and 2FA job cleanup. The Python tests build a temporary binary and exercise CLI, web and watch folder flows, including rejected codes, cancellation and provisioning retries.
 
-- **Headless CLI Mode**: Complete signing operations via command line without starting a web server
-- **Custom Provisioning Profile Support**: Full support for custom provisioning profiles in CLI mode
-- **Improved Error Handling**: Better error messages for App ID registration and provisioning profile operations
-- **Reduced Log Noise**: 2FA-related log messages are now displayed only once per operation
-
-### Developer Tools
-
-- **Watch Folder Script**: Added `watch_folder.py` for automated signing when IPA files are added to a watch folder
-- **Debug Scripts**: Added `debug_2fa.sh` and `check_2fa.sh` for troubleshooting 2FA issues
-- **App Bundle Support**: CLI mode works seamlessly from the `.app` bundle
+These tests use temporary data and stand-ins for fastlane, security and codesign. They do not log in to Apple, modify the login keychain or verify an actual device installation.
 
 ## Contributing
 

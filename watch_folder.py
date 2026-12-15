@@ -9,6 +9,7 @@ import os
 import sys
 import time
 import subprocess
+import threading
 import shutil
 import argparse
 import json
@@ -82,64 +83,54 @@ class WatchFolderSigner:
             else:
                 self.log(f"Warning: SIGNTOOLS_PATH environment variable points to invalid path: {sign_tools_path}", "WARN")
         
-        # Try relative to script directory
         script_dir = Path(__file__).parent.resolve()
-        candidates = [
-            script_dir / "SignTools",
-            script_dir / "SignTools.app" / "Contents" / "MacOS" / "SignTools.bin",
-            script_dir / "SignTools.app" / "Contents" / "MacOS" / "SignTools",
-        ]
-        
-        for candidate in candidates:
-            if candidate.exists() and os.access(candidate, os.X_OK):
+        # Always check the script and its parent. Higher ancestors need a project marker.
+        for depth, directory in enumerate((script_dir, *tuple(script_dir.parents)[:4])):
+            if depth >= 2 and not any((directory / marker).exists() for marker in ("signer-cfg.yml", "go.mod")):
+                continue
+            executable = self._find_in(directory)
+            if executable:
+                return executable
+
+        found = shutil.which("SignTools")
+        return Path(found) if found else self._find_in(Path.cwd())
+
+    @staticmethod
+    def _find_in(directory: Path) -> Optional[Path]:
+        macos = directory / "SignTools.app" / "Contents" / "MacOS"
+        for candidate in (directory / "SignTools", macos / "SignTools.bin", macos / "SignTools"):
+            if candidate.is_file() and os.access(candidate, os.X_OK):
                 return candidate
-        
-        # Try parent directory (project root) if script is in a subdirectory
-        parent_dir = script_dir.parent
-        candidates = [
-            parent_dir / "SignTools",
-            parent_dir / "SignTools.app" / "Contents" / "MacOS" / "SignTools.bin",
-            parent_dir / "SignTools.app" / "Contents" / "MacOS" / "SignTools",
-        ]
-        
-        for candidate in candidates:
-            if candidate.exists() and os.access(candidate, os.X_OK):
-                return candidate
-        
-        # Try searching up the directory tree for project root (look for signer-cfg.yml or go.mod)
-        current = script_dir
-        for _ in range(5):  # Search up to 5 levels
-            candidates = [
-                current / "SignTools",
-                current / "SignTools.app" / "Contents" / "MacOS" / "SignTools.bin",
-                current / "SignTools.app" / "Contents" / "MacOS" / "SignTools",
-            ]
-            # Check if this looks like the project root (has signer-cfg.yml or go.mod)
-            if (current / "signer-cfg.yml").exists() or (current / "go.mod").exists():
-                for candidate in candidates:
-                    if candidate.exists() and os.access(candidate, os.X_OK):
-                        return candidate
-            current = current.parent
-        
-        # Try in PATH
-        which_result = shutil.which("SignTools")
-        if which_result:
-            return Path(which_result)
-        
-        # Try in current working directory
-        cwd = Path.cwd()
-        candidates = [
-            cwd / "SignTools",
-            cwd / "SignTools.app" / "Contents" / "MacOS" / "SignTools.bin",
-            cwd / "SignTools.app" / "Contents" / "MacOS" / "SignTools",
-        ]
-        
-        for candidate in candidates:
-            if candidate.exists() and os.access(candidate, os.X_OK):
-                return candidate
-        
         return None
-    
+
+    @staticmethod
+    def run_signer(cmd):
+        # Keep the terminal available for 2FA and retain diagnostics for the failure log.
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, errors="replace") as child:
+            lines = []
+
+            def read_output():
+                for line in child.stdout:
+                    lines.append(line)
+                    if "If Apple requests 2FA" in line:
+                        print(line, file=sys.stderr, end="", flush=True)
+
+            reader = threading.Thread(target=read_output)
+            reader.start()
+            try:
+                child.wait(timeout=1800)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                child.terminate()
+                try:
+                    child.wait(timeout=8)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                raise
+            finally:
+                reader.join()
+            return subprocess.CompletedProcess(cmd, child.returncode, stdout="".join(lines))
+
     def sign_ipa(self, ipa_path: Path) -> bool:
         """Sign an IPA file using the CLI mode."""
         # Resolve to absolute path for consistency
@@ -150,15 +141,17 @@ class WatchFolderSigner:
         
         self.log(f"Processing: {ipa_path.name}")
         self.processed_files.add(abs_ipa_path)
-        
-        # Generate output filename (use resolved path for consistency)
-        output_name = abs_ipa_path.stem + "_signed.ipa"
-        output_path = self.output_folder / output_name
-        
+        signed = self._sign(abs_ipa_path)
+        self.move_file(abs_ipa_path, self.processed_folder if signed else self.failed_folder)
+        return signed
+
+    def _sign(self, abs_ipa_path: Path) -> bool:
+        output_path = self.output_folder / (abs_ipa_path.stem + "_signed.ipa")
+
         # Find SignTools executable
         sign_tools = self.find_sign_tools()
         if not sign_tools:
-            self.log(f"Error: SignTools executable not found", "ERROR")
+            self.log("Error: SignTools executable not found", "ERROR")
             self.log("Searched in:", "ERROR")
             self.log("  1. Explicitly specified path (config/argument)", "ERROR")
             self.log("  2. SIGNTOOLS_PATH environment variable", "ERROR")
@@ -172,13 +165,8 @@ class WatchFolderSigner:
             self.log("  - Set SIGNTOOLS_PATH environment variable", "ERROR")
             self.log("  - Add 'sign_tools_path' to config file", "ERROR")
             self.log("  - Use --sign-tools-path argument", "ERROR")
-            # Move to failed folder if specified, otherwise remove from processed_files
-            if self.failed_folder:
-                self.move_file(abs_ipa_path, self.failed_folder)
-            else:
-                self.processed_files.discard(abs_ipa_path)
             return False
-        
+
         # Build command
         cmd = [
             str(sign_tools),
@@ -197,54 +185,20 @@ class WatchFolderSigner:
         # Execute signing
         try:
             self.log(f"Running: {' '.join(cmd)}")
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                timeout=1800,  # 30 minutes timeout
-            )
-            
+            result = self.run_signer(cmd)
             if result.returncode == 0:
                 self.log(f"Successfully signed: {output_path.name}")
-                # Move to processed folder if specified
-                if self.processed_folder:
-                    self.move_file(abs_ipa_path, self.processed_folder)
-                else:
-                    # If no processed folder, just remove from processed_files
-                    # File remains in watch folder but won't be reprocessed
-                    self.processed_files.discard(abs_ipa_path)
                 return True
-            else:
-                self.log(f"Signing failed for {ipa_path.name}: {result.stderr}", "ERROR")
-                self.log(f"Output: {result.stdout}", "ERROR")
-                # Move to failed folder if specified, otherwise remove from processed_files
-                if self.failed_folder:
-                    self.move_file(abs_ipa_path, self.failed_folder)
-                else:
-                    self.processed_files.discard(abs_ipa_path)
-                return False
-                
+            self.log(f"Signing failed for {abs_ipa_path.name} (exit {result.returncode})", "ERROR")
+            self.log(f"Output: {result.stdout}", "ERROR")
         except subprocess.TimeoutExpired:
-            self.log(f"Signing timed out for {ipa_path.name}", "ERROR")
-            # Move to failed folder if specified, otherwise remove from processed_files
-            if self.failed_folder:
-                self.move_file(abs_ipa_path, self.failed_folder)
-            else:
-                self.processed_files.discard(abs_ipa_path)
-            return False
+            self.log(f"Signing timed out for {abs_ipa_path.name}", "ERROR")
         except Exception as e:
-            self.log(f"Error signing {ipa_path.name}: {e}", "ERROR")
-            # Move to failed folder if specified, otherwise remove from processed_files
-            if self.failed_folder:
-                self.move_file(abs_ipa_path, self.failed_folder)
-            else:
-                self.processed_files.discard(abs_ipa_path)
-            return False
-    
+            self.log(f"Error signing {abs_ipa_path.name}: {e}", "ERROR")
+        return False
+
     def move_file(self, file_path: Path, dest_folder: Optional[Path]) -> bool:
-        """Move a file to a destination folder, or delete if dest_folder is None.
-        Returns True if file was moved/deleted successfully, False otherwise.
-        Note: file_path should already be resolved to absolute path."""
+        """Move the input or leave it available for retry when no folder is configured."""
         if not dest_folder:
             # If no destination folder specified, file remains in watch folder
             # Remove from processed_files so it can be retried

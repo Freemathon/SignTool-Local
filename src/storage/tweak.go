@@ -1,0 +1,76 @@
+package storage
+
+import (
+	"LocalSignTools/src/util"
+	"github.com/google/uuid"
+	"github.com/pkg/errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+const (
+	TweakRoot = FSName("")
+	TweakName = FSName("name")
+	TweakFile = FSName("file")
+)
+
+// Tweak is a reusable tweak file stored in the tweak library.
+type Tweak interface {
+	GetId() string
+	GetModTime() (time.Time, error)
+	delete() error
+	FileSystem
+}
+
+func loadTweak(id string) Tweak {
+	t := newTweak(id)
+	t.watch()
+	return t
+}
+
+func createTweak(file io.Reader, name string) (*tweak, error) {
+	name, err := SanitizeTweakName(name)
+	if err != nil {
+		return nil, err
+	}
+	t := newTweak(uuid.NewString())
+	if err := os.MkdirAll(t.resolvePath(TweakRoot), os.ModePerm); err != nil {
+		return nil, errors.WithMessage(err, "make tweak dir")
+	}
+	if err := t.SetFile(TweakFile, file); err != nil {
+		_ = t.delete()
+		return nil, errors.WithMessagef(err, "set %s", TweakFile)
+	}
+	if err := t.SetString(TweakName, name); err != nil {
+		_ = t.delete()
+		return nil, errors.WithMessagef(err, "set %s", TweakName)
+	}
+	return t, nil
+}
+
+// SanitizeTweakName strips any directory components so the name is a plain filename.
+func SanitizeTweakName(name string) (string, error) {
+	name = filepath.Base(filepath.Clean("/" + strings.TrimSpace(name)))
+	if name == "" || name == "/" || name == "." {
+		return "", errors.New("invalid tweak name")
+	}
+	return name, nil
+}
+
+func newTweak(id string) *tweak {
+	return &tweak{id: id, FileSystemBase: FileSystemBase{resolvePath: func(name FSName) string {
+		return util.SafeJoinFilePaths(tweaksPath, id, string(name))
+	}}}
+}
+
+type tweak struct {
+	id string
+	FileSystemBase
+}
+
+func (t *tweak) GetId() string {
+	return t.id
+}

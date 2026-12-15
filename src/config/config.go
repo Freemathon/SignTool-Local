@@ -14,6 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -107,7 +108,7 @@ func Load(fileName string) {
 	if len(builderMap) < 1 {
 		log.Fatal().Msg("init: no builders defined")
 	}
-	
+
 	// Generate or load builder key
 	var builderKey string
 	if fileConfig.BuilderKey != "" {
@@ -129,7 +130,7 @@ func Load(fileName string) {
 			log.Info().Msg("generated and saved new builder key to config file")
 		}
 	}
-	
+
 	profile, err := getProfileFromEnv(mapDelim)
 	if err != nil {
 		log.Fatal().Err(err).Msg("init: error checking for signing profile from envvars")
@@ -163,12 +164,7 @@ func getProfileFromEnv(mapDelim rune) (*EnvProfile, error) {
 
 func isAllowedExt(allowedExts []string, fileName string) bool {
 	fileExt := filepath.Ext(fileName)
-	for _, ext := range allowedExts {
-		if fileExt == ext {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(allowedExts, fileExt)
 }
 
 func getFile(mapDelim rune, fileName string) (*File, error) {
@@ -200,16 +196,6 @@ func getFile(mapDelim rune, fileName string) (*File, error) {
 		}
 	}
 	return &fileConfig, nil
-}
-
-// SetBuilderSecrets sets the secrets for a builder using the current configuration.
-// This is a utility function to avoid code duplication.
-func SetBuilderSecrets(builder builders.Builder) error {
-	secrets := map[string]string{
-		"SECRET_KEY": Current.BuilderKey,
-		"SECRET_URL": Current.ServerUrl,
-	}
-	return errors.WithMessage(builder.SetSecrets(secrets), "set builder secrets")
 }
 
 // saveFile saves the config file to disk

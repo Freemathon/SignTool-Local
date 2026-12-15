@@ -39,7 +39,7 @@ func BindPort(host string, port uint64) (net.Listener, uint64, error) {
 		return nil, 0, errors.WithMessage(err, "failed to start server")
 	}
 
-	return listener, port, nil
+	return listener, uint64(listener.Addr().(*net.TCPAddr).Port), nil
 }
 
 // isPortInUseError checks if the error indicates that the port is already in use

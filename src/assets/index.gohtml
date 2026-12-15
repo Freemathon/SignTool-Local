@@ -2,42 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <script src="/js/theme.js"></script>
     <title>SignTools</title>
     <link rel="icon" type="image/png" href="/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css"
-      integrity="sha256-YvdLHPgkqJ8DVUxjjnGVlMMJtNimJ6dYkowFFvp4kKs="
-      crossorigin="anonymous"
-    />
-    <script
-      src="https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js"
-      integrity="sha256-9SEPo+fwJFpMUet/KACSwO+Z/dKMReF9q4zFhU/fT9M="
-      crossorigin="anonymous"
-    ></script>
-    <script
-      src="https://cdn.jsdelivr.net/npm/masonry-layout@4.2.2/dist/masonry.pkgd.min.js"
-      integrity="sha384-GNFwBvfVxBkLMJpYMOABq3c+d3KnQxudP/mGPkzpZSTYykLBNsZEnG2D9G/X/+7D"
-      crossorigin="anonymous"
-    ></script>
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.8.1/font/bootstrap-icons.css"
-      integrity="sha256-rzXMaro05QBd53CZ36ctTBp3FdKN3Ow0P0gDHcjLCLw="
-      crossorigin="anonymous"
-    />
-    <script
-      src="https://cdn.jsdelivr.net/npm/uppy@2.9.3/dist/uppy.min.js"
-      integrity="sha256-AwzInV10JlTyQ3D+cm8UeCggCK6dujyU4Gmy4MCDTFo="
-      crossorigin="anonymous"
-    ></script>
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/npm/uppy@2.9.3/dist/uppy.min.css"
-      integrity="sha256-1GDsETbuTbdWsQXcmt8zRLSsQhnVCZAAfPpCdKuiDi8="
-      crossorigin="anonymous"
-    />
+    <link rel="stylesheet" href="/vendor/bootstrap/bootstrap.min.css" />
+    <link rel="stylesheet" href="/vendor/bootstrap-icons/bootstrap-icons.min.css" />
     <style>
       a,
       a:hover {
@@ -46,19 +16,246 @@
         cursor: pointer;
         user-select: none;
       }
+      .view-toggle {
+        position: relative;
+        display: inline-grid;
+        grid-template-columns: 1fr 1fr;
+        padding: 3px;
+        border: 1px solid rgba(255, 255, 255, 0.5);
+        border-radius: 50rem;
+        user-select: none;
+        margin-right: 0.75rem;
+      }
+      .view-toggle-slider {
+        position: absolute;
+        top: 3px;
+        bottom: 3px;
+        left: 3px;
+        width: calc(50% - 3px);
+        border-radius: 50rem;
+        background: #fff;
+        transition: transform 0.2s ease;
+      }
+      .view-toggle[data-view="tweaks"] .view-toggle-slider {
+        transform: translateX(100%);
+      }
+      .view-toggle button {
+        position: relative;
+        z-index: 1;
+        min-width: 3.5rem;
+        padding: 0.25rem 0.75rem;
+        border: 0;
+        border-radius: 50rem;
+        background: transparent;
+        color: #fff;
+        transition: color 0.2s ease;
+      }
+      .view-toggle button.active {
+        color: #212529;
+      }
+      @media (max-width: 575.98px) {
+        /* phones: tighten everything so title, slider and actions share one row */
+        .view-toggle button {
+          min-width: 0;
+          padding: 0.25rem 0.85rem;
+        }
+        .navbar .btn {
+          padding: 0.375rem 0.6rem;
+        }
+      }
+      .navbar > .container > :not(.nav-spacer) {
+        flex-shrink: 0;
+      }
+      /* fitNavbar() tiers, tried in order: tight -> icon -> stacked */
+      .brand-icon {
+        display: none;
+        width: 1.5rem;
+        height: 1.5rem;
+      }
+      .navbar.nav-icon .brand-icon {
+        display: block;
+      }
+      .navbar.nav-icon .brand-text {
+        display: none;
+      }
+      .navbar.nav-tight > .container {
+        padding-left: 0.75rem !important;
+        padding-right: 0.75rem !important;
+      }
+      .navbar.nav-tight .breadcrumb {
+        margin-right: 0.375rem !important;
+      }
+      .navbar.nav-tight .view-toggle {
+        margin-right: 0.5rem;
+      }
+      .navbar.nav-tight .btn {
+        padding-left: 0.5rem;
+        padding-right: 0.5rem;
+      }
+      .navbar.nav-tight .nav-spacer:not(.nav-spacer-end) {
+        min-width: 0.375rem;
+      }
+      /* not enough room on one row: slider gets its own full-width row */
+      .navbar.nav-stacked > .container {
+        flex-wrap: wrap;
+        row-gap: 0.75rem;
+      }
+      .navbar.nav-stacked .view-toggle {
+        order: 1;
+        width: 100%;
+        margin-right: 0 !important;
+      }
+      a.help-link {
+        color: var(--bs-link-color);
+      }
+      /* bg-dark matches the dark page background */
+      [data-bs-theme="dark"] .bg-dark {
+        background-color: var(--bs-tertiary-bg) !important;
+      }
+      [data-bs-theme="dark"] .appItem .card {
+        --bs-bg-opacity: 0.6;
+      }
+      a.tweak-count,
+      a.tweak-count:hover {
+        text-decoration: underline dotted;
+        text-underline-offset: 0.25em;
+        cursor: help;
+      }
+      .tweak-tooltip .tooltip-inner {
+        white-space: pre-line;
+        text-align: left;
+      }
+      .app-icon {
+        position: relative;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 48px;
+        height: 48px;
+        /* same as the title's, so one-line titles get the gap of two-line ones */
+        margin-bottom: 0.5rem;
+        border-radius: 22.5%;
+        overflow: hidden;
+        background-color: rgba(255, 255, 255, 0.15);
+        font-size: 1.5rem;
+      }
+      /* with a one-line title this still fits beside the icon */
+      .app-version {
+        margin-bottom: 0.5rem;
+        font-size: 0.875rem;
+        line-height: 1.25;
+        opacity: 0.75;
+        word-break: break-all;
+      }
+      .app-icon img {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+      }
+      .card-footer-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+      }
+      .card-actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 0.5rem;
+        margin-left: auto;
+      }
+      .live-status {
+        display: inline-flex;
+        align-items: center;
+        white-space: nowrap;
+        user-select: none;
+      }
+      .nav-spacer {
+        flex: 0 1 1.5rem;
+        min-width: 0.5rem;
+      }
+      .nav-spacer.nav-spacer-end {
+        flex-basis: 0.5rem;
+        min-width: 0;
+      }
+      .live-dot {
+        display: inline-block;
+        width: 0.6rem;
+        height: 0.6rem;
+        border-radius: 50%;
+        background: #6c757d;
+        transition: background-color 0.2s ease;
+      }
+      .live-status[data-state="live"] .live-dot {
+        background: #20c997;
+        box-shadow: 0 0 0.4rem #20c997;
+      }
+      .live-status[data-state="offline"] .live-dot {
+        background: #ffc107;
+      }
+      .view-toggle button:focus-visible {
+        outline: 2px solid #86b7fe;
+        outline-offset: 1px;
+      }
     </style>
   </head>
   <body>
     <nav class="navbar navbar-expand navbar-dark bg-dark py-3">
-      <div class="container px-4">
-        <ol class="breadcrumb bg-transparent py-2 my-0 me-auto text-white">
-          <li class="breadcrumb-item"><a href="/">SignTools</a></li>
+      <div class="container px-3 px-sm-4">
+        <ol class="breadcrumb bg-transparent py-2 my-0 me-2 me-sm-3 text-white">
+          <li class="breadcrumb-item">
+            <a href="/" title="SignTools"
+              ><img class="brand-icon" src="/favicon.png" alt="SignTools" /><span class="brand-text"
+                >SignTools</span
+              ></a
+            >
+          </li>
         </ol>
-        <div class="form-check form-switch ms-auto me-4">
-          <input class="form-check-input" type="checkbox" id="chkAutoRefresh" />
-          <label class="form-check-label text-white" for="chkAutoRefresh" id="lblAutoRefresh">Refresh</label>
+        <div class="view-toggle" id="viewToggle" data-view="apps" role="tablist">
+          <span class="view-toggle-slider"></span>
+          <button
+            type="button"
+            role="tab"
+            data-view="apps"
+            class="active"
+            aria-selected="true"
+            title="Apps"
+            aria-label="Apps"
+          >
+            <i class="bi bi-grid-fill"></i>
+          </button>
+          <button type="button" role="tab" data-view="tweaks" aria-selected="false" title="Tweaks" aria-label="Tweaks">
+            <i class="bi bi-puzzle-fill"></i>
+          </button>
         </div>
-        <a id="btnUploadApp" class="btn btn-outline-light my-0"> Upload App </a>
+        <span
+          id="liveStatus"
+          class="live-status ms-auto text-white-50 small"
+          data-state="connecting"
+          title="Connecting to server..."
+          ><span class="live-dot"></span
+          ><span class="d-none d-sm-inline ms-1" id="liveStatusText">Connecting</span></span
+        >
+        <span class="nav-spacer" aria-hidden="true"></span>
+        <button class="btn btn-outline-light my-0 me-2" id="btnTheme" type="button">
+          <i class="bi" id="themeIcon"></i>
+        </button>
+        <a id="btnUploadApp" class="btn btn-outline-light my-0" title="Upload app" aria-label="Upload app"
+          ><i class="bi bi-upload"></i
+        ></a>
+        <a
+          id="btnUploadTweaks"
+          class="btn btn-outline-light my-0"
+          title="Upload tweak"
+          aria-label="Upload tweak"
+          hidden
+          ><i class="bi bi-upload"></i
+        ></a>
+        <span class="nav-spacer nav-spacer-end d-sm-none" aria-hidden="true"></span>
       </div>
     </nav>
     <div class="modal" id="uploadModal" tabindex="-1">
@@ -169,7 +366,7 @@
                         Use provisioning profile's application ID
                       </label>
                       <a
-                        style="color: blue"
+                        class="help-link"
                         data-bs-toggle="tooltip"
                         data-bs-placement="right"
                         title="Fixes entitlements with explicit provisioning profiles.
@@ -202,7 +399,7 @@
                   <div class="mb-2 col-md-8">
                     <label for="formBundleName" class="form-label">Bundle name (optional)</label>
                     <a
-                      style="color: blue"
+                      class="help-link"
                       data-bs-toggle="tooltip"
                       data-bs-placement="right"
                       title="The app's name on the home screen. Leave empty for unchanged."
@@ -230,7 +427,7 @@
                         Encode original IDs to unique IDs
                       </label>
                       <a
-                        style="color: blue"
+                        class="help-link"
                         data-bs-toggle="tooltip"
                         data-bs-placement="right"
                         title="Allows you to sign apps whose IDs you do not own."
@@ -249,7 +446,7 @@
                         Patch new IDs into app's binaries
                       </label>
                       <a
-                        style="color: blue"
+                        class="help-link"
                         data-bs-toggle="tooltip"
                         data-bs-placement="right"
                         title="Fixes cases where the app expects its old IDs. Disable this if you have issues."
@@ -267,7 +464,7 @@
                         Force original bundle ID
                       </label>
                       <a
-                        style="color: blue"
+                        class="help-link"
                         data-bs-toggle="tooltip"
                         data-bs-placement="right"
                         title="Fixes push notifications. Requires distribution certificate. Can break entitlements."
@@ -283,7 +480,7 @@
                         Enable app debugging
                       </label>
                       <a
-                        style="color: blue"
+                        class="help-link"
                         data-bs-toggle="tooltip"
                         data-bs-placement="right"
                         title="Necessary for some emulators and jailbreaks. Requires development certificate."
@@ -302,7 +499,7 @@
                         Force enable support for all devices
                       </label>
                       <a
-                        style="color: blue"
+                        class="help-link"
                         data-bs-toggle="tooltip"
                         data-bs-placement="right"
                         title="Removes any iOS version or device model restrictions from the app."
@@ -315,7 +512,7 @@
                         Apply patches for Mac
                       </label>
                       <a
-                        style="color: blue"
+                        class="help-link"
                         data-bs-toggle="tooltip"
                         data-bs-placement="right"
                         title="Applies patches that make the app work better on Mac, such as freeform window resizing."
@@ -328,7 +525,7 @@
                         Force enable file sharing
                       </label>
                       <a
-                        style="color: blue"
+                        class="help-link"
                         data-bs-toggle="tooltip"
                         data-bs-placement="right"
                         title="Allows you to access the app's data via the Files app, iTunes, and other file managers."
@@ -337,14 +534,71 @@
                     </div>
                   </div>
                   <div class="mb-0">
-                    <label class="form-label">Tweaks (optional)</label>
-                    <a
-                      style="color: blue"
-                      data-bs-toggle="tooltip"
-                      data-bs-placement="right"
-                      title="Injects tweaks into the app. Does not always work."
-                      >?</a
-                    >
+                    <div class="d-flex justify-content-between">
+                      <div>
+                        <label class="form-label">Tweaks (optional)</label>
+                        <a
+                          class="help-link"
+                          data-bs-toggle="tooltip"
+                          data-bs-placement="right"
+                          title="Injects tweaks into the app. Does not always work."
+                          >?</a
+                        >
+                      </div>
+                      <div class="form-check form-switch">
+                        <input class="form-check-input" type="checkbox" role="switch" id="formTweaksUseLibrary" />
+                        <label class="form-check-label" for="formTweaksUseLibrary">Library</label>
+                      </div>
+                    </div>
+                    <!-- a fieldset so toggling can disable the picker even after live updates replace it -->
+                    <fieldset id="savedTweaksContainer" hidden disabled>
+                      {{block "savedTweaks" .}} {{if .Tweaks}}
+                      <div class="dropdown" id="savedTweaksDropdown">
+                        <button
+                          class="form-select text-start text-truncate"
+                          type="button"
+                          id="savedTweaksButton"
+                          data-bs-toggle="dropdown"
+                          data-bs-auto-close="outside"
+                          aria-expanded="false"
+                        >
+                          Select saved tweaks...
+                        </button>
+                        <div class="dropdown-menu w-100 p-0" aria-labelledby="savedTweaksButton">
+                          <div class="p-2 border-bottom">
+                            <input
+                              type="search"
+                              class="form-control form-control-sm"
+                              id="savedTweaksSearch"
+                              placeholder="Search tweaks"
+                              autocomplete="off"
+                            />
+                          </div>
+                          <div style="max-height: 12rem; overflow-y: auto" class="py-1">
+                            {{range $_, $tweak := .Tweaks}}
+                            <label class="dropdown-item d-flex align-items-center savedTweakOption">
+                              <input
+                                class="form-check-input mt-0 me-2 flex-shrink-0"
+                                type="checkbox"
+                                name="{{$.FormSavedTweakIds}}"
+                                value="{{$tweak.Id}}"
+                              />
+                              <span class="savedTweakName text-truncate" title="{{$tweak.Name}}">{{$tweak.Name}}</span>
+                            </label>
+                            {{end}}
+                            <div class="dropdown-item-text text-muted small" id="savedTweaksNoMatch" hidden>
+                              No matching tweaks
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                      {{else}}
+                      <div class="form-text">
+                        No saved tweaks. Add some in the
+                        <a href="#tweaks" id="linkTweaksView" class="help-link">Tweaks</a> view.
+                      </div>
+                      {{end}} {{end}}
+                    </fieldset>
                     <input class="form-control" type="file" id="formTweaksSelect" multiple />
                     <input
                       class="form-control"
@@ -361,13 +615,55 @@
             </div>
             <div class="modal-footer">
               <div
+                class="progress flex-grow-1 me-3"
+                id="uploadProgress"
+                role="progressbar"
+                aria-label="Upload progress"
+                hidden
+              >
+                <div class="progress-bar progress-bar-striped progress-bar-animated" style="width: 0%"></div>
+              </div>
+              <div
                 id="formFileSpinner"
                 class="spinner-border text-primary me-3"
                 role="status"
                 style="display: none"
               ></div>
               <button id="formSubmit" type="button" class="btn btn-primary">Submit</button>
-              <div class="UppyProgressBar"></div>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+    <div class="modal" id="tweakModal" tabindex="-1">
+      <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+          <form id="tweakForm">
+            <div class="modal-header">
+              <h5 class="modal-title">Upload Tweak</h5>
+              <button id="btnTweakModalClose" type="button" class="btn-close" aria-label="Close"></button>
+            </div>
+            <div class="modal-body">
+              <label for="tweakSelect" class="form-label">Tweak file</label>
+              <input class="form-control" type="file" id="tweakSelect" multiple required />
+            </div>
+            <div class="modal-footer">
+              <div
+                class="progress flex-grow-1 me-3"
+                id="tweakProgress"
+                role="progressbar"
+                aria-label="Upload progress"
+                hidden
+              >
+                <div class="progress-bar progress-bar-striped progress-bar-animated" style="width: 0%"></div>
+              </div>
+              <div
+                id="tweakSpinner"
+                class="spinner-border text-primary me-3"
+                role="status"
+                style="display: none"
+              ></div>
+              <button id="tweakSubmit" type="button" class="btn btn-primary">Submit</button>
             </div>
           </form>
         </div>
@@ -377,13 +673,74 @@
       <div class="row col-md-8 col-l-7 col-xl-6 px-0 mx-auto pb-3">
         <div class="input-group px-0">
           <input type="text" id="inputSearchFilter" class="form-control" placeholder="Search app name" autofocus />
-          <button class="btn btn-outline-secondary" id="btnSearchClear">Clear</button>
+          <button
+            class="btn btn-outline-secondary"
+            id="btnSearchClear"
+            type="button"
+            title="Clear search"
+            aria-label="Clear search"
+          >
+            <i class="bi bi-x-lg"></i>
+          </button>
+        </div>
+      </div>
+      <div id="viewTweaks" hidden>
+        <p class="text-muted text-center py-4" id="tweaksEmpty" {{if .Tweaks}}hidden{{end}}>
+          No saved tweaks yet. Use the <i class="bi bi-upload"></i> button to add some, then turn on <b>Library</b> in
+          the Advanced tab when signing to pick them.
+        </p>
+        <div class="row" id="masonryTweaksRow">
+          <div class="col-sm-6 col-lg-4 col-xl-3 p-2" id="tweakSizeItem"></div>
+          {{block "tweaks" .}} {{range $_, $tweak := .Tweaks}}
+          <div class="col-sm-6 col-lg-4 col-xl-3 p-2 tweakItem" data-id="{{$tweak.Id}}">
+            <div class="card text-white bg-dark">
+              <div class="card-body">
+                <div class="row">
+                  <div class="col pe-0">
+                    <h5 class="card-title" style="word-break: break-all">{{$tweak.Name}}</h5>
+                  </div>
+                  <div class="col-auto">
+                    <div class="dropdown">
+                      <a class="bi bi-three-dots-vertical py-1 px-2" data-bs-toggle="dropdown"></a>
+                      <div class="dropdown-menu">
+                        <a class="dropdown-item" href="{{$tweak.RenameUrl}}">Rename...</a>
+                        <a
+                          class="dropdown-item"
+                          href="{{$tweak.DeleteUrl}}"
+                          data-action="delete"
+                          data-confirm='Delete tweak "{{$tweak.Name}}"?'
+                          >Delete</a
+                        >
+                      </div>
+                    </div>
+                  </div>
+                </div>
+                <p class="card-text mb-2">
+                  Tweak <br />
+                  {{$tweak.Size}}
+                </p>
+                <div class="card-footer-row">
+                  <span>{{$tweak.ModTime}}</span>
+                  <div class="card-actions">
+                    <a
+                      class="btn btn-outline-light"
+                      href="{{$tweak.DownloadUrl}}"
+                      title="Download"
+                      aria-label="Download"
+                      ><i class="bi bi-download"></i
+                    ></a>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          {{end}} {{end}}
         </div>
       </div>
       <div class="row" id="masonryRow">
         <div class="col-sm-6 col-lg-4 col-xl-3 p-2" id="appSizeItem"></div>
-        {{range $_, $app := .Apps}}
-        <div class="col-sm-6 col-lg-4 col-xl-3 p-2 appItem">
+        {{block "apps" .}} {{range $_, $app := .Apps}}
+        <div class="col-sm-6 col-lg-4 col-xl-3 p-2 appItem" data-id="{{$app.Id}}">
           <div
             class="card text-white
                     {{if eq $app.Status 0 }} bg-primary
@@ -394,8 +751,18 @@
           >
             <div class="card-body">
               <div class="row">
+                <div class="col-auto pe-0">
+                  <span class="app-icon"
+                    ><i class="bi bi-app"></i><img src="{{$app.IconUrl}}" alt="" width="48" height="48"
+                  /></span>
+                </div>
                 <div class="col pe-0">
-                  <h5 class="card-title" style="word-break: break-all">{{$app.Name}}</h5>
+                  <h5 class="card-title {{if $app.Version}}mb-1{{end}}" style="word-break: break-all">
+                    {{$app.Name}}
+                  </h5>
+                  {{if $app.Version}}
+                  <div class="app-version">v{{$app.Version}}</div>
+                  {{end}}
                 </div>
                 <div class="col-auto">
                   <div class="dropdown">
@@ -405,305 +772,80 @@
                         >Create from...</a
                       >
                       <a class="dropdown-item" href="{{$app.RenameUrl}}">Rename...</a>
-                      <a class="dropdown-item" href="{{$app.ResignUrl}}">Resign</a>
-                      <a class="dropdown-item" href="{{$app.DeleteUrl}}">Delete</a>
+                      <a class="dropdown-item" href="{{$app.ResignUrl}}" data-action="resign">Resign</a>
+                      <a
+                        class="dropdown-item"
+                        href="{{$app.DeleteUrl}}"
+                        data-action="delete"
+                        data-confirm='Delete app "{{$app.Name}}"?'
+                        >Delete</a
+                      >
                     </div>
                   </div>
                 </div>
               </div>
               <p class="card-text mb-2">
-                {{if gt $app.TweakCount 0}} {{$app.TweakCount}} tweaks <br />
-                {{end}} {{if eq $app.Status 1 }} {{$app.BundleId}} <br />
-                {{end}} {{$app.ProfileName}} <br />
-                {{if eq $app.Status 0 }} Processing {{else if eq $app.Status 1 }} Signed {{else if eq $app.Status 2 }}
-                Failed {{else if eq $app.Status 3 }} Waiting {{end}} <br />
-                {{$app.ModTime}}
-              </p>
-              <div class="d-flex flex-wrap justify-content-end">
-                {{if eq $app.Status 1 }}
-                <a class="btn btn-outline-light mt-2 ms-2" href="{{$app.InstallUrl}}">Install</a>
-                {{end}} {{if ne $app.Status 1 }}
-                <a
-                  class="btn btn-outline-light mt-2 ms-2 {{if lt (len $app.WorkflowUrl) 1}}disabled{{end}}"
-                  href="{{$app.WorkflowUrl}}"
-                  >Status</a
+                {{if gt $app.TweakCount 0}}
+                <a class="tweak-count" tabindex="0" role="button" data-bs-title="{{$app.TweakNames}}"
+                  >{{$app.TweakCount}} tweaks</a
                 >
-                {{end}} {{if or (eq $app.Status 0) (eq $app.Status 3)}}
-                <a class="btn btn-outline-light mt-2 ms-2" href="{{$app.TwoFactorUrl}}">Submit 2FA</a>
-                {{end}} {{if or (eq $app.Status 1) (eq $app.Status 2)}}
-                <div class="dropdown">
-                  <a class="btn btn-outline-light mt-2 ms-2 dropdown-toggle" data-bs-toggle="dropdown">Download</a>
-                  <ul class="dropdown-menu">
-                    {{if eq $app.Status 1 }}
-                    <li><a class="dropdown-item" href="{{$app.DownloadSignedUrl}}">Signed</a></li>
-                    {{end}}
-                    <li><a class="dropdown-item" href="{{$app.DownloadUnsignedUrl}}">Original</a></li>
-                    {{if gt $app.TweakCount 0}}
-                    <li><a class="dropdown-item" href="{{$app.DownloadTweaksUrl}}">Tweaks</a></li>
-                    {{end}}
-                  </ul>
+                <br />
+                {{end}} {{if eq $app.Status 1 }} {{$app.BundleId}} <br />
+                {{end}} {{$app.ProfileName}}
+                <!-- signed is clear from the green card and the install button -->
+                {{if eq $app.Status 0 }} <br />
+                Processing {{else if eq $app.Status 2 }} <br />
+                Failed {{else if eq $app.Status 3 }} <br />
+                Waiting {{end}}
+              </p>
+              <div class="card-footer-row">
+                <span>{{$app.ModTime}}</span>
+                <div class="card-actions">
+                  {{if and (eq $app.Status 1) (not $app.IsMac) }}
+                  <a class="btn btn-outline-light" href="{{$app.InstallUrl}}">Install</a>
+                  {{end}} {{if ne $app.Status 1 }}
+                  <a
+                    class="btn btn-outline-light {{if lt (len $app.WorkflowUrl) 1}}disabled{{end}}"
+                    href="{{$app.WorkflowUrl}}"
+                    >Status</a
+                  >
+                  {{end}} {{if eq $app.Status 0}}
+                  <a
+                    class="btn btn-outline-light"
+                    href="{{$app.TwoFactorUrl}}"
+                    title="Submit 2FA"
+                    aria-label="Submit 2FA"
+                    ><i class="bi bi-key"></i
+                  ></a>
+                  {{end}} {{if or (eq $app.Status 1) (eq $app.Status 2)}}
+                  <div class="dropdown">
+                    <a
+                      class="btn btn-outline-light dropdown-toggle"
+                      data-bs-toggle="dropdown"
+                      title="Download"
+                      aria-label="Download"
+                      ><i class="bi bi-download"></i
+                    ></a>
+                    <ul class="dropdown-menu">
+                      {{if eq $app.Status 1 }}
+                      <li><a class="dropdown-item" href="{{$app.DownloadSignedUrl}}">Signed</a></li>
+                      {{end}}
+                      <li><a class="dropdown-item" href="{{$app.DownloadUnsignedUrl}}">Original</a></li>
+                      {{if gt $app.TweakCount 0}}
+                      <li><a class="dropdown-item" href="{{$app.DownloadTweaksUrl}}">Tweaks</a></li>
+                      {{end}}
+                    </ul>
+                  </div>
+                  {{end}}
                 </div>
-                {{end}}
               </div>
             </div>
           </div>
         </div>
-        {{end}}
+        {{end}} {{end}}
       </div>
     </div>
   </body>
 
-  <script>
-    const btnUploadApp = document.getElementById("btnUploadApp");
-    const formFileSelect = document.getElementById("formFileSelect");
-    const formFileId = document.getElementById("formFileId");
-    const formFileText = document.getElementById("formFileText");
-    const formFileUseUrl = document.getElementById("formFileUseUrl");
-    const formFileUrl = document.getElementById("formFileUrl");
-    const formTweakIds = document.getElementById("formTweakIds");
-    const formTweaksSelect = document.getElementById("formTweaksSelect");
-    const formSubmit = document.getElementById("formSubmit");
-    const uploadForm = document.getElementById("uploadForm");
-    const modalBody = document.getElementById("modalBody");
-    const formFileSpinner = document.getElementById("formFileSpinner");
-    const modalElem = document.getElementById("uploadModal");
-    const modal = new bootstrap.Modal(modalElem, {
-      backdrop: "static",
-      keyboard: false,
-    });
-    const btnModalClose = document.getElementById("btnModalClose");
-    const formProfile = document.getElementById("formProfile");
-    const formIdOriginal = document.getElementById("formIdOriginal");
-    const formIdProv = document.getElementById("formIdProv");
-    const formIdCustom = document.getElementById("formIdCustom");
-    const formIdCustomText = document.getElementById("formIdCustomText");
-    const formIdEncode = document.getElementById("formIdEncode");
-    const formIdPatch = document.getElementById("formIdPatch");
-    const dropdownCreateFrom = document.getElementsByClassName("dropdownCreateFrom");
-    const inputSearchFilter = document.getElementById("inputSearchFilter");
-    const btnSearchClear = document.getElementById("btnSearchClear");
-    const chkAutoRefresh = document.getElementById("chkAutoRefresh");
-    const lblAutoRefresh = document.getElementById("lblAutoRefresh");
-    const dropdowns = document.getElementsByClassName("dropdown");
-    const masonryRow = document.getElementById("masonryRow");
-    let masonry = new Masonry(masonryRow, {
-      percentPosition: true,
-      horizontalOrder: true,
-      itemSelector: ".appItem",
-      columnWidth: "#appSizeItem",
-    });
-    const navMain = new bootstrap.Tab(document.getElementById("nav-main-tab"));
-
-    const uppy = new Uppy.Core();
-    uppy.use(Uppy.ProgressBar, {
-      target: ".UppyProgressBar",
-      fixed: true,
-      hideAfterFinish: false,
-    });
-    uppy.use(Uppy.Tus, {
-      endpoint: "/tus/",
-      parallelUploads: 6,
-    });
-
-    function addTusFileHook(formItem, uploadType) {
-      formItem.addEventListener("change", (event) => {
-        uppy
-          .getFiles()
-          .filter((f) => f.meta["uploadType"] === uploadType)
-          .forEach((f) => uppy.removeFile(f.id));
-        for (let file of event.target.files) {
-          try {
-            uppy.addFile({
-              name: file.name,
-              type: file.type,
-              data: file,
-              meta: {
-                uploadType: uploadType,
-              },
-            });
-          } catch (err) {
-            console.error(err);
-            alert(err);
-            formItem.value = "";
-          }
-        }
-      });
-    }
-
-    addTusFileHook(formFileSelect, "ipa");
-    addTusFileHook(formTweaksSelect, "tweak");
-
-    modalElem.addEventListener("shown.bs.modal", function () {
-      modalBody.style.minHeight = `30.5rem`;
-    });
-    for (let item of dropdownCreateFrom) {
-      item.addEventListener("click", function () {
-        formFileId.value = item.getAttribute("x-app-id");
-        formFileText.hidden = false;
-        formFileText.value = item.getAttribute("x-app-name");
-        formFileSelect.hidden = true;
-        formFileSelect.disabled = true;
-        formFileUrl.hidden = true;
-        formFileUrl.disabled = true;
-        formFileUseUrl.disabled = true;
-        formFileUseUrl.checked = false;
-        modal.show();
-      });
-    }
-    btnUploadApp.addEventListener("click", function () {
-      formFileId.value = "";
-      formFileText.hidden = true;
-      formFileText.value = "";
-      formFileSelect.hidden = false;
-      formFileSelect.disabled = false;
-      formFileUrl.hidden = true;
-      formFileUrl.disabled = true;
-      formFileUseUrl.disabled = false;
-      formFileUseUrl.checked = false;
-      modal.show();
-    });
-    btnModalClose.addEventListener("click", function () {
-      modal.hide();
-    });
-    formSubmit.addEventListener("click", function () {
-      if (!uploadForm.checkValidity()) {
-        // only first tab has required inputs
-        navMain.show();
-        uploadForm.reportValidity();
-        return;
-      }
-      formSubmit.disabled = true;
-      btnModalClose.disabled = true;
-      formFileSpinner.style.display = "inline-block";
-
-      uppy.upload().then((result) => {
-        if (result.failed.length > 0) {
-          for (let file of result.failed) {
-            console.error(file.error);
-            alert(file.error);
-          }
-          return;
-        }
-        function getIdFromUrl(url) {
-          return url.split("/").pop();
-        }
-        if (!formFileId.value) {
-          formFileId.value = result.successful
-            .filter((f) => f.meta["uploadType"] === "ipa")
-            .map((f) => f.uploadURL)
-            .map(getIdFromUrl)[0];
-        }
-        if (!formTweakIds.value) {
-          formTweakIds.value = result.successful
-            .filter((f) => f.meta["uploadType"] === "tweak")
-            .map((f) => f.uploadURL)
-            .map(getIdFromUrl)
-            .join(",");
-        }
-        uploadForm.submit();
-      });
-    });
-
-    formFileUseUrl.addEventListener("change", function () {
-      formFileSelect.hidden = !formFileSelect.hidden;
-      formFileSelect.disabled = !formFileSelect.disabled;
-      formFileUrl.hidden = !formFileUrl.hidden;
-      formFileUrl.disabled = !formFileUrl.disabled;
-    });
-    formProfile.addEventListener("change", function () {
-      const selectedOption = formProfile.options[formProfile.selectedIndex];
-      if (selectedOption.getAttribute("account") === "true") {
-        if (formIdProv.checked) {
-          formIdOriginal.checked = true;
-        }
-        formIdProv.disabled = true;
-        formIdEncode.checked = true;
-        formIdEncode.disabled = false;
-      } else {
-        formIdProv.disabled = false;
-        formIdEncode.checked = false;
-        formIdEncode.disabled = true;
-      }
-    });
-    document.querySelectorAll('input[name="{{.FormId}}"]').forEach(function (a) {
-      a.addEventListener("change", function () {
-        if (formIdCustom.checked) {
-          formIdCustomText.disabled = false;
-        } else {
-          formIdCustomText.disabled = true;
-        }
-      });
-    });
-
-    inputSearchFilter.addEventListener("input", function () {
-      if (inputSearchFilter.value === "") {
-        for (let app of document.getElementsByClassName("appItem")) {
-          app.hidden = false;
-        }
-        masonry.layout();
-        return;
-      }
-      let searchText = inputSearchFilter.value.toLowerCase();
-      for (let app of document.getElementsByClassName("appItem")) {
-        if (app.querySelector(".card-title").textContent.toLowerCase().includes(searchText)) {
-          app.hidden = false;
-        } else {
-          app.hidden = true;
-        }
-      }
-      masonry.layout();
-    });
-
-    const searchClearHandler = function () {
-      inputSearchFilter.value = "";
-      inputSearchFilter.dispatchEvent(new Event("input"));
-    };
-    inputSearchFilter.addEventListener("keydown", function (e) {
-      if (e.key === "Escape") {
-        searchClearHandler();
-      }
-    });
-    btnSearchClear.addEventListener("click", searchClearHandler);
-
-    // enable all tooltips
-    let tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
-    let tooltipList = tooltipTriggerList.map(function (tooltipTriggerEl) {
-      return new bootstrap.Tooltip(tooltipTriggerEl);
-    });
-
-    let autoRefreshHandle = null;
-    function checkAutoRefresh() {
-      if (localStorage.getItem("autoRefresh") != null) {
-        autoRefreshHandle = setTimeout(function () {
-          window.location.reload();
-        }, 5_000);
-      } else if (autoRefreshHandle != null) {
-        clearTimeout(autoRefreshHandle);
-        autoRefreshHandle = null;
-      }
-    }
-    chkAutoRefresh.addEventListener("click", function () {
-      if (chkAutoRefresh.checked) {
-        localStorage.setItem("autoRefresh", "true");
-      } else {
-        localStorage.removeItem("autoRefresh");
-      }
-      checkAutoRefresh();
-    });
-    document.addEventListener("click", function (e) {
-      if (e.target === chkAutoRefresh || e.target === lblAutoRefresh) {
-        return;
-      }
-      chkAutoRefresh.checked = false;
-      localStorage.removeItem("autoRefresh");
-      checkAutoRefresh();
-    });
-    document.addEventListener("keydown", function (e) {
-      chkAutoRefresh.checked = false;
-      localStorage.removeItem("autoRefresh");
-      checkAutoRefresh();
-    });
-    chkAutoRefresh.checked = localStorage.getItem("autoRefresh") != null;
-    checkAutoRefresh();
-  </script>
+  <script type="module" src="/js/index.js"></script>
 </html>

@@ -2,8 +2,6 @@ package assets
 
 import (
 	"embed"
-	_ "embed"
-	"io"
 )
 
 //go:embed index.gohtml
@@ -21,12 +19,8 @@ var RenameHtml string
 //go:embed manifest.xml
 var ManifestPlist string
 
-//go:embed favicon.png
-var favIconFS embed.FS
+//go:embed js vendor favicon.png
+var StaticFS embed.FS
 
 //go:embed certs
 var AppleCerts embed.FS
-
-var FavIconFile, _ = favIconFS.Open("favicon.png")
-var FavIconBytes, _ = io.ReadAll(FavIconFile)
-var FavIconStat, _ = FavIconFile.Stat()

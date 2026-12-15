@@ -69,39 +69,24 @@ echo ""
 export FASTLANE_USER="$ACCOUNT_NAME"
 export FASTLANE_PASSWORD="$ACCOUNT_PASS"
 
-# Run fastlane spaceauth (60 second timeout)
-timeout 60 fastlane spaceauth 2>&1 | tee /tmp/fastlane_auth_test.log
-
+# Use the same timed authentication path and never log the session.
+cd "$SCRIPT_DIR" || exit 1
+SIGNTOOLS_INPUT=cli python3 -c 'import os
+from builder.sign import fastlane_auth
+fastlane_auth(os.environ["FASTLANE_USER"], os.environ["FASTLANE_PASSWORD"], os.environ.get("FASTLANE_TEAM_ID", ""))'
 AUTH_RESULT=$?
-
-echo ""
-if [ $AUTH_RESULT -eq 0 ]; then
+unset FASTLANE_PASSWORD
+if [ "$AUTH_RESULT" -eq 0 ]; then
     echo -e "${GREEN}✓ fastlane authentication succeeded${NC}"
-elif [ $AUTH_RESULT -eq 124 ]; then
-    echo -e "${YELLOW}⚠ Timeout (60 seconds)${NC}"
-    echo "2FA code may not have arrived"
-    echo ""
-    echo "Possible causes:"
-    echo "1. 2FA is not enabled on Apple Developer Account"
-    echo "2. Email address is incorrect"
-    echo "3. Account is locked"
-    echo "4. Network issue"
-else
-    echo -e "${RED}✗ fastlane authentication failed (exit code: $AUTH_RESULT)${NC}"
-    echo ""
-    echo "Error log:"
-    cat /tmp/fastlane_auth_test.log | tail -20
+    exit 0
 fi
-
-echo ""
-echo -e "${YELLOW}4. Check log file${NC}"
-echo "Detailed log: /tmp/fastlane_auth_test.log"
-echo ""
-
+echo -e "${RED}✗ fastlane authentication failed${NC}"
 # 4. Recommendations
-echo -e "${YELLOW}5. Recommendations${NC}"
+echo -e "${YELLOW}4. Recommendations${NC}"
 echo "1. Log in to Apple Developer Account and verify 2FA is enabled"
 echo "2. Verify email address ($ACCOUNT_NAME) is correct"
 echo "3. Check account status in Apple Developer Portal"
 echo "4. Contact Apple Support if necessary"
 echo ""
+
+exit "$AUTH_RESULT"

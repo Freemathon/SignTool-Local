@@ -3,6 +3,9 @@
 import copy
 import os
 import re
+import select
+import signal
+import termios
 import sys
 import time
 import traceback
@@ -40,9 +43,12 @@ def run_process(
     env: Optional[Mapping[str, str]] = None,
     cwd: Optional[str] = None,
     timeout: Optional[float] = None,
+    input: Optional[bytes] = None,
 ):
     try:
-        result = subprocess.run(cmd, capture_output=capture, check=check, env=env, cwd=cwd, timeout=timeout)
+        result = subprocess.run(
+            cmd, capture_output=capture, check=check, env=env, cwd=cwd, timeout=timeout, input=input
+        )
     except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
         raise (
             Exception(
@@ -181,27 +187,24 @@ def curl_with_auth(
     )
 
 
-def security_get_keychain_list():
-    return map(
-        lambda x: x.strip('"'),
-        decode_clean(run_process("security", "list-keychains", "-d", "user").stdout).split(),
-    )
+def security_get_keychain_list() -> List[str]:
+    out = decode_clean(run_process("security", "list-keychains", "-d", "user").stdout)
+    return [line.strip().strip('"') for line in out.splitlines() if line.strip()]
 
 
 def security_remove_keychain(keychain: str):
-    keychains = security_get_keychain_list()
-    keychains = filter(lambda x: keychain not in x, keychains)
+    keychains = [k for k in security_get_keychain_list() if k != keychain]
     run_process("security", "list-keychains", "-d", "user", "-s", *keychains)
     run_process("security", "delete-keychain", keychain)
 
 
 def security_import(cert: Path, cert_pass: str, keychain: str) -> List[str]:
     password = "1234"
-    keychains = [*security_get_keychain_list(), keychain]
     run_process("security", "create-keychain", "-p", password, keychain)
     run_process("security", "unlock-keychain", "-p", password, keychain)
     run_process("security", "set-keychain-settings", keychain)
-    run_process("security", "list-keychains", "-d", "user", "-s", *keychains)
+    # codesign needs the keychain in the search list to reach the private key, even with --keychain
+    run_process("security", "list-keychains", "-d", "user", "-s", *security_get_keychain_list(), keychain)
     run_process("security", "import", str(cert), "-P", cert_pass, "-A", "-k", keychain)
     run_process(
         "security",
@@ -211,6 +214,14 @@ def security_import(cert: Path, cert_pass: str, keychain: str) -> List[str]:
     )
     identity: str = decode_clean(run_process("security", "find-identity", "-p", "appleID", "-v", keychain).stdout)
     return [line.strip('"') for line in re.findall('".*"', identity)]
+
+
+def security_check_expiry(common_name: str, keychain: str):
+    pem = run_process("security", "find-certificate", "-c", common_name, "-p", keychain).stdout
+    result = run_process("openssl", "x509", "-noout", "-enddate", "-checkend", "0", input=pem, check=False)
+    if result.returncode != 0:
+        end_date = decode_clean(result.stdout).splitlines()[0].removeprefix("notAfter=")
+        raise Exception(f"Code signing certificate '{common_name}' expired on {end_date}, aborting.")
 
 
 def extract_tar(archive: Path, dest_dir: Path):
@@ -312,8 +323,8 @@ def get_binary_map(dir: Path):
     return {file.name: file for file in safe_glob(dir, "**/*") if file_is_type(file, "Mach-O")}
 
 
-def codesign_async(identity: str, component: Path, entitlements: Optional[Path] = None):
-    cmd = ["codesign", "--continue", "-f", "--no-strict", "-s", identity]
+def codesign_async(identity: str, keychain: str, component: Path, entitlements: Optional[Path] = None):
+    cmd = ["codesign", "--continue", "-f", "--no-strict", "-s", identity, "--keychain", keychain]
     if entitlements:
         cmd.extend(["--entitlements", str(entitlements)])
     return run_process_async(*cmd, str(component))
@@ -323,45 +334,116 @@ def clean_dev_portal_name(name: str):
     return re.sub("[^0-9a-zA-Z]+", " ", name).strip()
 
 
-def fastlane_auth(account_name: str, account_pass: str, team_id: str):
-    my_env = os.environ.copy()
-    my_env["FASTLANE_USER"] = account_name
-    my_env["FASTLANE_PASSWORD"] = account_pass
-    my_env["FASTLANE_TEAM_ID"] = team_id
+def stop_auth_process(process: Popen):
+    """Terminate the isolated fastlane group and reap its leader."""
+    if process.poll() is not None:
+        return
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+        process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    finally:
+        process.wait()
 
-    auth_pipe = subprocess.Popen(
-        # enable copy to clipboard so we're not interactively prompted
-        ["fastlane", "spaceauth", "--copy_to_clipboard"],
-        stdin=PIPE,
-        stdout=PIPE,
-        stderr=PIPE,
-        env=my_env,
+
+def remote_auth_code(remaining: float) -> bytes:
+    # Standalone SignTools-CI compatibility. Local jobs never make HTTP callbacks.
+    result = run_process(
+        "curl", "-fsS", "--max-time", str(min(5, remaining)), "-H",
+        f"Authorization: Bearer {secret_key}", f"{secret_url}/jobs/{job_id}/2fa", check=False,
     )
+    return result.stdout.strip() if result.returncode == 0 else b""
 
-    start_time = time.time()
-    while True:
-        if time.time() - start_time > 60:
-            raise Exception("Operation timed out")
+
+def wait_for_auth(process: Popen, source: Optional[int], timeout: float):
+    deadline = time.monotonic() + timeout
+    buf = b""
+    while process.poll() is None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("fastlane authentication timed out")
+        if source is None:
+            code = remote_auth_code(remaining)
+            if not code:
+                time.sleep(min(1, remaining))
+                continue
         else:
-            result = auth_pipe.poll()
-            if result == 0:
-                print("Logged in!")
-                break
-            elif result is not None:
-                stdout, stderr = auth_pipe.communicate()
-                result = {"error_code": result, "stdout": stdout, "stderr": stderr}
-                raise Exception(f"Error logging in: {result}")
+            # Read at most one line, even when a watcher signs several files.
+            if not select.select([source], [], [], min(remaining, 0.2))[0]:
+                continue
+            char = os.read(source, 1)
+            if char and char != b"\n":
+                buf += char
+                if len(buf) > 7:
+                    raise ValueError("Expected a six-digit verification code")
+                continue
+            code = buf.strip()
+        if code and not re.fullmatch(rb"[0-9]{6}", code):
+            raise ValueError("Expected a six-digit verification code")
+        # EOF still permits a cached login. Closing stdin also prevents a second
+        # prompt from waiting indefinitely after an invalid verification code.
+        try:
+            process.communicate(code + b"\n" if code else b"", timeout=max(0, deadline - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            raise TimeoutError("fastlane authentication timed out") from None
+        break
+    if process.returncode != 0:
+        raise RuntimeError("fastlane authentication failed. Check the account, session and verification code.")
 
-            account_2fa_file = Path("account_2fa.txt")
-            result = curl_with_auth(
-                f"{secret_url}/jobs/{job_id}/2fa",
-                output=account_2fa_file,
-                check=False,
-            )
-            if result.returncode == 0:
-                account_2fa = read_file(account_2fa_file)
-                auth_pipe.communicate((account_2fa + "\n").encode())
-        time.sleep(1)
+
+def fastlane_env(account_name: str, account_pass: str, team_id: str) -> Dict[str, str]:
+    env = dict(os.environ, FASTLANE_USER=account_name, FASTLANE_PASSWORD=account_pass, FASTLANE_TEAM_ID=team_id)
+    env.pop("SECRET_URL", None)
+    env.pop("SECRET_KEY", None)
+    return env
+
+
+def process_error(exc: Exception) -> Tuple[Dict[str, str], str]:
+    """Read run_process output without masking unrelated exceptions."""
+    data = exc.args[0] if exc.args and isinstance(exc.args[0], dict) else {}
+    return data, (data.get("stderr", "") + " " + data.get("stdout", "")).lower()
+
+
+def fastlane_auth(account_name: str, account_pass: str, team_id: str, timeout: float = 60):
+    env = fastlane_env(account_name, account_pass, team_id)
+    env["FASTLANE_ALLOW_PIPED_INPUT"] = "true"
+    mode = os.environ.get("SIGNTOOLS_INPUT")
+    source = None
+    if os.environ.get("INTEGRATED_BUILDER") == "1":
+        if mode not in ("cli", "web"):
+            raise RuntimeError("Missing local authentication channel")
+        source = 3  # Passed by runSigner via exec.Cmd.ExtraFiles.
+    elif mode == "cli":
+        source = sys.stdin.fileno()  # Standalone diagnostic.
+    # spaceauth prints the session even with clipboard copying disabled.
+    process = subprocess.Popen(
+        ["fastlane", "spaceauth", "--copy_to_clipboard", "false"],
+        stdin=PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        env=env, start_new_session=True,
+    )
+    original = None
+    try:
+        if source is not None and os.isatty(source):
+            original = termios.tcgetattr(source)
+            hidden = original.copy()
+            hidden[3] &= ~termios.ECHO
+            termios.tcsetattr(source, termios.TCSANOW, hidden)
+        if mode == "cli":
+            print("If Apple requests 2FA, enter the six-digit code and press Return.", file=sys.stderr, flush=True)
+        else:
+            print("If Apple requests 2FA, submit the six-digit code on the app's web page.")
+        wait_for_auth(process, source, timeout)
+        print("Logged in!")
+    finally:
+        try:
+            if original is not None:
+                termios.tcsetattr(source, termios.TCSANOW, original)
+        finally:
+            stop_auth_process(process)
+            process.stdin.close()
 
 
 def fastlane_register_app_extras(
@@ -425,10 +507,7 @@ def fastlane_register_app_extras(
 def fastlane_register_app(
     account_name: str, account_pass: str, team_id: str, bundle_id: str, entitlements: Dict[Any, Any]
 ):
-    my_env = os.environ.copy()
-    my_env["FASTLANE_USER"] = account_name
-    my_env["FASTLANE_PASSWORD"] = account_pass
-    my_env["FASTLANE_TEAM_ID"] = team_id
+    my_env = fastlane_env(account_name, account_pass, team_id)
 
     # Try to create app ID, but ignore error if it already exists
     try:
@@ -447,9 +526,7 @@ def fastlane_register_app(
     except Exception as e:
         # Check if error is due to App ID already existing
         # run_process raises Exception with dict containing stdout and stderr
-        error_data = e.args[0] if isinstance(e.args[0], dict) else {}
-        error_msg = (error_data.get("stderr", "") + " " + error_data.get("stdout", "")).lower()
-        
+        error_data, error_msg = process_error(e)
         # Check for various "already exists" error patterns
         already_exists_patterns = [
             "already exists",
@@ -509,9 +586,7 @@ def fastlane_register_app(
         )
     except Exception as e:
         # Check if error is due to App ID not existing
-        error_data = e.args[0] if isinstance(e.args[0], dict) else {}
-        error_msg = (error_data.get("stderr", "") + " " + error_data.get("stdout", "")).lower()
-        
+        _, error_msg = process_error(e)
         if "not available" in error_msg or "not found" in error_msg or "does not exist" in error_msg:
             print(f"Warning: Could not disable services for {bundle_id} (App ID may not exist), continuing...")
         else:
@@ -567,9 +642,7 @@ def fastlane_register_app(
         )
     except Exception as e:
         # Check if error is due to App ID not existing or services already enabled
-        error_data = e.args[0] if isinstance(e.args[0], dict) else {}
-        error_msg = (error_data.get("stderr", "") + " " + error_data.get("stdout", "")).lower()
-        
+        _, error_msg = process_error(e)
         if "not available" in error_msg or "not found" in error_msg or "does not exist" in error_msg:
             print(f"Warning: Could not enable services for {bundle_id} (App ID may not exist or services already enabled), continuing...")
         else:
@@ -589,10 +662,7 @@ def fastlane_register_app(
 def fastlane_get_prov_profile(
     account_name: str, account_pass: str, team_id: str, bundle_id: str, prov_type: str, platform: str, out_file: Path
 ):
-    my_env = os.environ.copy()
-    my_env["FASTLANE_USER"] = account_name
-    my_env["FASTLANE_PASSWORD"] = account_pass
-    my_env["FASTLANE_TEAM_ID"] = team_id
+    my_env = fastlane_env(account_name, account_pass, team_id)
 
     with tempfile.TemporaryDirectory() as tmpdir_str:
         try:
@@ -618,9 +688,7 @@ def fastlane_get_prov_profile(
             )
         except Exception as e:
             # Check if error is due to App ID not existing
-            error_data = e.args[0] if isinstance(e.args[0], dict) else {}
-            error_msg = (error_data.get("stderr", "") + " " + error_data.get("stdout", "")).lower()
-            
+            _, error_msg = process_error(e)
             if "could not find app" in error_msg or "could not find app id" in error_msg or "app with app identifier" in error_msg:
                 raise Exception(
                     f"App ID '{bundle_id}' does not exist in Apple Developer Portal. "
@@ -769,6 +837,7 @@ def inject_tweaks(ipa_dir: Path, tweaks_dir: Path):
 class SignOpts(NamedTuple):
     app_dir: Path
     common_name: str
+    keychain: str
     team_id: str
     account_name: str
     account_pass: str
@@ -835,6 +904,19 @@ class Signer:
     def __get_aps_environment_key(self):
         return "com.apple.developer.aps-environment" if self.is_mac_app else "aps-environment"
 
+    def __check_prov_platform(self, prov: Dict[Any, Any]):
+        if self.__get_application_identifier_key() in prov.get("Entitlements", {}):
+            return
+        app_platform = "a macOS" if self.is_mac_app else "an iOS"
+        prov_name = f" '{prov['Name']}'" if prov.get("Name") else ""
+        prov_platforms = (
+            ", ".join("macOS" if p == "OSX" else p for p in prov.get("Platform", [])) or "another platform"
+        )
+        raise Exception(
+            f"This is {app_platform} app, but the provisioning profile{prov_name} is for {prov_platforms}."
+            f" Sign it with {app_platform} provisioning profile instead."
+        )
+
     def __init__(self, opts: SignOpts):
         self.opts = opts
         main_app = get_main_app_path(opts.app_dir)
@@ -848,6 +930,9 @@ class Signer:
             raise Exception(
                 "Cannot use distribution certificate for macOS as the platform does not support adhoc provisioning profiles."
             )
+
+        if opts.prov_file:
+            self.__check_prov_platform(dump_prov(opts.prov_file))
 
         self.mappings: Dict[str, str] = {}
         self.removed_entitlements = set()
@@ -914,7 +999,26 @@ class Signer:
     def __sign_secondary(self, component: Path, tmpdir: Path):
         # entitlements of frameworks, etc. don't matter, so leave them (potentially) invalid
         print("Signing with original entitlements")
-        return codesign_async(self.opts.common_name, component)
+        return codesign_async(self.opts.common_name, self.opts.keychain, component)
+
+    def _provision_component(self, data: ComponentData, destination: Path):
+        credentials = (self.opts.account_name, self.opts.account_pass, self.opts.team_id)
+        prov_type = "adhoc" if self.is_distribution else "development"
+        platform = "macos" if self.is_mac_app else "ios"
+
+        print("Registering component with Apple...")
+        for attempt in range(2):
+            fastlane_register_app(*credentials, data.bundle_id, data.entitlements)
+            print("Generating provisioning profile...")
+            try:
+                fastlane_get_prov_profile(*credentials, data.bundle_id, prov_type, platform, destination)
+                return
+            except Exception as exc:
+                message = str(exc).lower()
+                missing = "app id" in message and ("does not exist" in message or "could not find" in message)
+                if attempt or not missing:
+                    raise
+                print(f"App ID {data.bundle_id} not found, attempting to register again...")
 
     def __sign_primary(self, component: Path, tmpdir: Path, data: ComponentData):
         info = plist_load(data.info_plist)
@@ -970,53 +1074,14 @@ class Signer:
         if self.opts.prov_file is not None:
             shutil.copy2(self.opts.prov_file, embedded_prov)
         else:
-            print("Registering component with Apple...")
-            fastlane_register_app(
-                self.opts.account_name, self.opts.account_pass, self.opts.team_id, data.bundle_id, data.entitlements
-            )
-
-            print("Generating provisioning profile...")
-            prov_type = "adhoc" if self.is_distribution else "development"
-            platform = "macos" if self.is_mac_app else "ios"
-            
-            # Try to get provisioning profile, retry with app registration if App ID not found
-            try:
-                fastlane_get_prov_profile(
-                    self.opts.account_name,
-                    self.opts.account_pass,
-                    self.opts.team_id,
-                    data.bundle_id,
-                    prov_type,
-                    platform,
-                    embedded_prov,
-                )
-            except Exception as e:
-                error_msg = str(e).lower()
-                if "app id" in error_msg and ("does not exist" in error_msg or "could not find" in error_msg):
-                    print(f"App ID {data.bundle_id} not found, attempting to register again...")
-                    # Retry app registration (this time it should succeed or fail with a clear error)
-                    fastlane_register_app(
-                        self.opts.account_name, self.opts.account_pass, self.opts.team_id, data.bundle_id, data.entitlements
-                    )
-                    # Retry getting provisioning profile
-                    fastlane_get_prov_profile(
-                        self.opts.account_name,
-                        self.opts.account_pass,
-                        self.opts.team_id,
-                        data.bundle_id,
-                        prov_type,
-                        platform,
-                        embedded_prov,
-                    )
-                else:
-                    raise
+            self._provision_component(data, embedded_prov)
 
         entitlements_plist = Path(tmpdir).joinpath("entitlements.plist")
         with open(entitlements_plist, "wb") as f:
             plist_dump(data.entitlements, f)
 
         print("Signing component...")
-        return codesign_async(self.opts.common_name, component, entitlements_plist)
+        return codesign_async(self.opts.common_name, self.opts.keychain, component, entitlements_plist)
 
     def __prepare_primary(
         self,
@@ -1233,11 +1298,6 @@ class Signer:
             print_object(list(self.removed_entitlements))
 
             if self.opts.prov_file is None:
-                print(
-                    "Logging in...",
-                    "If you receive a two-factor authentication (2FA) code, please submit it to the web service.",
-                    sep="\n",
-                )
                 fastlane_auth(self.opts.account_name, self.opts.account_pass, self.opts.team_id)
 
             jobs: Dict[Path, subprocess.Popen[bytes]] = {}
@@ -1317,6 +1377,7 @@ def run():
         common_name = common_names["Development"]
     else:
         raise Exception("Unrecognized code signing certificate, aborting.")
+    security_check_expiry(common_name, keychain_name)
 
     prov_profile = Path("prov.mobileprovision")
     account_name_file = Path("account_name.txt")
@@ -1344,6 +1405,7 @@ def run():
             SignOpts(
                 temp_dir,
                 common_name,
+                keychain_name,
                 team_id,
                 read_file(account_name_file) if account_name_file.is_file() else "",
                 read_file(account_pass_file) if account_pass_file.is_file() else "",
@@ -1377,7 +1439,12 @@ def run():
         print("Integrated builder mode: signed file will be saved to storage by Go process, skipping server upload")
 
 
+def cancel_signing(signum, frame):
+    raise InterruptedError("Signing cancelled")
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, cancel_signing)
     print("Initializing dependencies...")
     network_init()
 
@@ -1400,10 +1467,12 @@ if __name__ == "__main__":
     if user_bundle_id.strip() == "":
         user_bundle_id = None
     team_id = read_file("team_id.txt")
-    keychain_name = "ios-signer-" + rand_str(8)
+    keychain_name = str(Path("ios-signer-" + rand_str(8) + ".keychain-db").resolve())
 
     # Check if unsigned.ipa already exists (integrated builder mode)
     unsigned_ipa = Path("unsigned.ipa")
+    if integrated_builder and not unsigned_ipa.is_file():
+        raise FileNotFoundError("Missing local unsigned.ipa")
     if not unsigned_ipa.exists():
         print("Downloading app...")
         node_download(secret_url + f"/jobs/{job_id}/unsigned", unsigned_ipa, capture=False)
@@ -1420,9 +1489,6 @@ if __name__ == "__main__":
         print("Cleaning up...")
         security_remove_keychain(keychain_name)
         if failed:
-            # Try to notify server about failure, but don't fail if server is not available (CLI mode)
-            try:
+            if not integrated_builder:
                 curl_with_auth(f"{secret_url}/jobs/{job_id}/fail", check=False)
-            except Exception as e:
-                print(f"Warning: Failed to notify server about failure (this is normal in CLI mode): {e}")
             sys.exit(1)

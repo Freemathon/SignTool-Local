@@ -21,6 +21,7 @@ echo ""
 # Build Go application
 echo -e "${YELLOW}Building Go application...${NC}"
 cd "$SCRIPT_DIR" || exit 1
+./scripts/build-web.sh
 go build -o "$APP_NAME" || exit 1
 echo -e "${GREEN}✓ Build complete${NC}"
 echo ""
@@ -104,7 +105,7 @@ ARGS="$@"
 # If headless mode (CLI mode), run directly without opening terminal
 if [[ "$ARGS" == *"-headless"* ]]; then
     # CLI mode: run directly (output to stdout)
-    exec "$ACTUAL_EXECUTABLE" $ARGS
+    exec "$ACTUAL_EXECUTABLE" "$@"
 else
     # Normal mode: open terminal window and run
     osascript <<EOF

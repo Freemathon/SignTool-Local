@@ -1,8 +1,6 @@
 package builders
 
 import (
-	"encoding/json"
-	"fmt"
 	"github.com/pkg/errors"
 	"github.com/rs/zerolog/log"
 	"sync"
@@ -19,20 +17,17 @@ type IntegratedData struct {
 
 type Integrated struct {
 	*IntegratedData
-	secrets      atomic.Value
-	jobChan      chan bool
-	workerChan   chan bool
-	jobTimeout   time.Duration
-	processJobFn func() error
-	initialized  sync.Once
+	active      atomic.Bool
+	jobChan     chan struct{}
+	jobTimeout  time.Duration
+	initialized sync.Once
 }
 
 func MakeIntegrated(data *IntegratedData) *Integrated {
 	integrated := &Integrated{
 		IntegratedData: data,
-		jobChan:         make(chan bool, 1000),
-		workerChan:      make(chan bool, 1),
-		jobTimeout:      time.Duration(data.JobTimeoutMin) * time.Minute,
+		jobChan:        make(chan struct{}, 1000),
+		jobTimeout:     time.Duration(data.JobTimeoutMin) * time.Minute,
 	}
 	if integrated.jobTimeout == 0 {
 		integrated.jobTimeout = 15 * time.Minute
@@ -40,88 +35,47 @@ func MakeIntegrated(data *IntegratedData) *Integrated {
 	if integrated.Entrypoint == "" {
 		integrated.Entrypoint = "sign.py"
 	}
-	integrated.secrets.Store(map[string]string{})
+
 	return integrated
 }
 
-// SetProcessJobFn sets the function that will process jobs.
-// This is called from main.go to avoid import cycles.
-// The function receives the necessary dependencies via dependency injection.
+// Process exactly one job at a time. Do not dequeue the next trigger while busy.
 func (i *Integrated) SetProcessJobFn(fn func() error) {
-	i.processJobFn = fn
 	i.initialized.Do(func() {
-		i.startWorker()
-	})
-}
-
-func (i *Integrated) startWorker() {
-	go func() {
-		for {
-			<-i.jobChan
-			i.workerChan <- true
-			go func() {
-				defer func() {
-					<-i.workerChan
-				}()
-				if i.processJobFn != nil {
-					if err := i.processJobFn(); err != nil {
-						log.Error().Err(err).Msg("integrated builder job failed")
-					}
-				} else {
-					log.Warn().Msg("integrated builder processJobFn not set")
+		go func() {
+			for range i.jobChan {
+				i.active.Store(true)
+				err := fn()
+				i.active.Store(false)
+				if err != nil {
+					log.Error().Err(err).Msg("integrated builder job failed")
 				}
-			}()
-		}
-	}()
+			}
+		}()
+	})
 }
 
 func (i *Integrated) Trigger() error {
-	// Ensure worker is started
-	i.initialized.Do(func() {
-		if i.processJobFn != nil {
-			i.startWorker()
-		}
-	})
 	select {
-	case i.jobChan <- true:
+	case i.jobChan <- struct{}{}:
 		return nil
 	default:
 		return errors.New("job queue full")
 	}
 }
 
-func (i *Integrated) SetSecrets(secrets map[string]string) error {
-	i.secrets.Store(secrets)
-	return nil
+type Status struct {
+	Type    string `json:"type"`
+	Pending int    `json:"pending_jobs"`
+	Active  int    `json:"active_jobs"`
 }
 
-// GetStatusUrl returns a data URL containing JSON status information for the integrated builder.
-// This includes pending and active job counts.
-func (i *Integrated) GetStatusUrl() (string, error) {
-	pendingJobs := len(i.jobChan)
-	activeJobs := 0
-	select {
-	case <-i.workerChan:
-		activeJobs = 1
-		i.workerChan <- true
-	default:
+func (i *Integrated) Status() Status {
+	status := Status{Type: "integrated", Pending: len(i.jobChan)}
+	if i.active.Load() {
+		status.Active = 1
 	}
-
-	status := map[string]interface{}{
-		"pending_jobs": pendingJobs,
-		"active_jobs":  activeJobs,
-		"type":         "integrated",
-	}
-	statusJson, _ := json.Marshal(status)
-	return fmt.Sprintf("data:application/json,%s", statusJson), nil
-}
-
-// GetSecrets returns the current secrets
-func (i *Integrated) GetSecrets() map[string]string {
-	if secrets := i.secrets.Load(); secrets != nil {
-		return secrets.(map[string]string)
-	}
-	return map[string]string{}
+	return status
 }
 
 // GetSignFilesDir returns the sign files directory

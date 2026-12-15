@@ -10,8 +10,7 @@ func MakeClient() *http.Client {
 
 type Builder interface {
 	Trigger() error
-	SetSecrets(map[string]string) error
-	GetStatusUrl() (string, error)
+	Status() Status
 }
 
 // static check to ensure all methods are implemented

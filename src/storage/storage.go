@@ -1,17 +1,20 @@
 package storage
 
 import (
-	"LocalSignTools/src/config"
-	"github.com/rs/zerolog/log"
 	"io"
 	"os"
 	"path/filepath"
+
+	"github.com/rs/zerolog/log"
+
+	"LocalSignTools/src/config"
 )
 
 var (
 	appsPath     string
 	profilesPath string
 	uploadsPath  string
+	tweaksPath   string
 )
 
 type ReadonlyFile interface {
@@ -24,12 +27,16 @@ var Apps = newAppResolver()
 var Profiles = newProfileResolver()
 var Jobs = newJobResolver()
 var Uploads = newUploadResolver()
+var Tweaks = newTweakResolver()
+
+var Changes = newBroker()
 
 func Load() {
 	appsPath = filepath.Join(config.Current.SaveDir, "apps")
 	profilesPath = filepath.Join(config.Current.SaveDir, "profiles")
 	uploadsPath = filepath.Join(config.Current.SaveDir, "uploads")
-	requiredPaths := []string{appsPath, profilesPath, uploadsPath}
+	tweaksPath = filepath.Join(config.Current.SaveDir, "tweaks")
+	requiredPaths := []string{appsPath, profilesPath, uploadsPath, tweaksPath}
 	for _, path := range requiredPaths {
 		if err := os.MkdirAll(path, os.ModePerm); err != nil {
 			log.Fatal().Err(err).Msg("mkdir required path")
@@ -44,11 +51,7 @@ func Load() {
 	if err := Uploads.refresh(); err != nil {
 		log.Fatal().Err(err).Msg("refresh uploads")
 	}
-}
-
-type fileGetter struct {
-	name string
-	f1   func() (ReadonlyFile, error)
-	f2   func() (string, error)
-	f3   func() ([]byte, error)
+	if err := Tweaks.refresh(); err != nil {
+		log.Fatal().Err(err).Msg("refresh tweaks")
+	}
 }

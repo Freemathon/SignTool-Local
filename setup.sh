@@ -101,6 +101,7 @@ echo -e "${GREEN}✓ Go dependencies downloaded${NC}"
 # 8. Build
 echo ""
 echo -e "${BLUE}Building application...${NC}"
+./scripts/build-web.sh
 go build -o SignTools
 echo -e "${GREEN}✓ Build complete${NC}"
 

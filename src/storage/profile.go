@@ -1,19 +1,21 @@
 package storage
 
 import (
-	"LocalSignTools/src/assets"
-	"LocalSignTools/src/util"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
-	"github.com/pkg/errors"
 	"io"
 	"os"
 	"path"
+
+	"github.com/pkg/errors"
 	"software.sslmate.com/src/go-pkcs12"
+
+	"LocalSignTools/src/assets"
+	"LocalSignTools/src/util"
 )
 
 var ProfilePaths = []FSName{ProfileCert, ProfileCertPass, ProfileProv, ProfileName, ProfileAccountName, ProfileAccountPass}
@@ -30,7 +32,7 @@ const (
 
 type Profile interface {
 	GetId() string
-	GetFiles() ([]fileGetter, error)
+	GetFiles() ([]jobFile, error)
 	IsAccount() (bool, error)
 	FileSystem
 }
@@ -206,33 +208,19 @@ func (p *profile) IsAccount() (bool, error) {
 	return true, nil
 }
 
-func (p *profile) GetFiles() ([]fileGetter, error) {
-	isAccount, err := p.IsAccount()
+func (p *profile) GetFiles() ([]jobFile, error) {
+	account, err := p.IsAccount()
 	if err != nil {
-		return nil, errors.New("is account")
+		return nil, errors.WithMessage(err, "is account")
 	}
-	var files = []fileGetter{
-		{name: "cert.p12", f3: p.getFixedCert},
-		{name: "cert_pass.txt", f2: func() (string, error) { return p.GetString(ProfileCertPass) }},
-		{name: "team_id.txt", f2: p.getTeamId},
+	profileText := func(name FSName) jobFile { return textInput(p, name, string(name)) }
+	files := []jobFile{
+		binaryInput(string(ProfileCert), p.fixedCert),
+		profileText(ProfileCertPass),
+		stringInput("team_id.txt", p.teamId),
 	}
-	if isAccount {
-		files = append(files, []fileGetter{
-			{name: "account_name.txt", f2: func() (string, error) { return p.GetString(ProfileAccountName) }},
-			{name: "account_pass.txt", f2: func() (string, error) { return p.GetString(ProfileAccountPass) }},
-		}...)
-	} else {
-		files = append(files, []fileGetter{
-			{name: "prov.mobileprovision", f1: func() (ReadonlyFile, error) { return p.GetFile(ProfileProv) }},
-		}...)
+	if account {
+		return append(files, profileText(ProfileAccountName), profileText(ProfileAccountPass)), nil
 	}
-	return files, nil
-}
-
-func (p *profile) getFixedCert() ([]byte, error) {
-	return p.fixedCert, nil
-}
-
-func (p *profile) getTeamId() (string, error) {
-	return p.teamId, nil
+	return append(files, diskInput(p, ProfileProv)), nil
 }
